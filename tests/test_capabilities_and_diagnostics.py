@@ -179,3 +179,127 @@ def test_diagnostics_strip_telemetry_dedup_lint_and_detect_infra_errors() -> Non
     assert is_infrastructure_failure(127, "", "executable not found: blood") is True
     assert is_infrastructure_failure(1, "", "error: could not start clang") is True
     assert is_infrastructure_failure(1, "", "a.blood:2:1: error: type mismatch") is False
+
+
+def test_parse_diagnostics_blood_026_query_v2_lint_and_vm_test(tmp_path: Path) -> None:
+    (tmp_path / "probe.blood").write_text(
+        "namespace probe\n/* bad comment */\npub fn f(x: str) -> u64 { std.str.len(x) }\n",
+        encoding="utf-8",
+    )
+
+    # 1. Blood 0.0.26 query-v2 `blood --all-errors --frozen --json check` (diagnostics: list[str])
+    query_v2_payload = json.dumps(
+        {
+            "route": "query-v2",
+            "stage": "load",
+            "ok": False,
+            "work": {"decoded_units": 0},
+            "diagnostics": [
+                "[load] rejected syntax_error: Blood has no `/*` block comments; "
+                "write each line as a `//` comment (probe.blood) at probe.blood:2:1\n"
+                " --> probe.blood:2:1\n  |\n2 | /* bad comment */",
+                "[load] rejected unbound_name: std.str.len is not bound; did you mean "
+                "std.slice.len or std.text.len? (probe.blood) at probe.blood:3:27\n"
+                " --> probe.blood:3:27\n  |\n3 | pub fn f(x: str) -> u64 { std.str.len(x) }",
+                "[check] rejected type_mismatch: expected `u64`, found `str` "
+                "(probe.f) at probe.blood:3:27 (expr 0)\n"
+                " --> probe.blood:3:27\n  |\n3 | pub fn f(x: str) -> u64 { x }",
+            ],
+        }
+    )
+    diags = parse_diagnostics(query_v2_payload, "", workspace=tmp_path)
+    assert len(diags) == 3
+    assert diags[0].file == "probe.blood"
+    assert diags[0].line == 2
+    assert diags[0].column == 1
+    assert diags[0].code == "syntax_error"
+    assert "no `/* ... */` block comments" in diags[0].hint
+    assert diags[1].code == "unbound_name"
+    assert diags[1].line == 3
+    assert diags[1].column == 27
+    assert "no `std.str` module" in diags[1].hint
+    assert diags[2].code == "type_mismatch"
+    assert "expected `u64`, found `str`" in diags[2].message
+
+    # 2. Blood 0.0.26 `blood --frozen --json lint` (schema_version: 1, findings[].span + suggestion)
+    lint_payload = json.dumps(
+        {
+            "schema_version": 1,
+            "count": 1,
+            "findings": [
+                {
+                    "rule": "unused_local",
+                    "severity": "warning",
+                    "span": {
+                        "file": "probe.blood",
+                        "line": 3,
+                        "col": 21,
+                        "snippet": "let unused: u64 = 1; 2 ",
+                    },
+                    "message": "local binding `unused` is never read",
+                    "suggestion": "remove the binding or prefix it with `_` (`_unused`)",
+                }
+            ],
+        }
+    )
+    lint_diags = parse_diagnostics(lint_payload, "", workspace=tmp_path)
+    assert len(lint_diags) == 1
+    assert lint_diags[0].file == "probe.blood"
+    assert lint_diags[0].line == 3
+    assert lint_diags[0].column == 21
+    assert lint_diags[0].code == "unused_local"
+    assert "prefix it with `_`" in lint_diags[0].hint
+
+    # 3. Blood 0.0.26 `blood --frozen test --engine vm` multi-line failure output
+    vm_stderr = (
+        "query-v2 test scope=workspace\n"
+        "probe.t1 (depth 0, Direct) vm\n"
+        "  fail cases=1: assertion_failed: 1 != 2\n"
+        "  rerun: blood test probe.t1 --engine vm\n"
+        "probe.t2 (depth 0, Direct) vm\n"
+        "  fail cases=1: assertion_failed: 1 != 3\n"
+        "listed=0 picked=2 executed=2 passed=0 failed=2 skipped=0 refused=0\n"
+    )
+    test_diags = parse_diagnostics("", vm_stderr, workspace=tmp_path)
+    assert len(test_diags) == 2
+    assert test_diags[0].file == "probe.t1"
+    assert test_diags[0].code == "TEST_FAILED"
+    assert "assertion_failed: 1 != 2" in test_diags[0].message
+    assert test_diags[1].file == "probe.t2"
+    assert "assertion_failed: 1 != 3" in test_diags[1].message
+
+    # 4. Edge cases: arrow-only loc, duplicate dedup, custom empty diagnostics_map, refused test
+    arrow_dup = json.dumps(
+        {
+            "diagnostics": [
+                "[check] rejected bad_op: bad op\n --> probe.blood:2:4\n  |\n2 | /* x */",
+                "[check] rejected bad_op: bad op\n --> probe.blood:2:4\n  |\n2 | /* x */",
+            ]
+        }
+    )
+    arrow_diags = parse_diagnostics(arrow_dup, "", workspace=tmp_path, diagnostics_map=())
+    assert len(arrow_diags) == 1
+    assert arrow_diags[0].file == "probe.blood"
+    assert arrow_diags[0].line == 2
+    assert arrow_diags[0].column == 4
+    assert arrow_diags[0].hint == ""
+
+    refused_stderr = (
+        "query-v2 test scope=workspace\n"
+        "probe.t1 (depth 0, Direct) vm\n"
+        "  refused: capability denied\n"
+        "listed=0 picked=1 executed=1 passed=0 failed=0 skipped=0 refused=1\n"
+        "  fail: stray trailing note\n"
+    )
+    refused_diags = parse_diagnostics("", refused_stderr, workspace=tmp_path)
+    assert len(refused_diags) == 2
+    assert refused_diags[0].file == "probe.t1"
+    assert refused_diags[1].file == "<test>"
+
+    fallback_stderr = "query-v2 test scope=workspace\n" + "\n".join(
+        f"line_{i}: " + ("x" * 120) for i in range(10)
+    )
+    fb_diags = parse_diagnostics("", fallback_stderr)
+    assert len(fb_diags) == 1
+    assert "query-v2 test" not in fb_diags[0].message
+    assert len(fb_diags[0].message) <= 600

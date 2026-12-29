@@ -97,6 +97,19 @@ DEFAULT_DIAGNOSTICS_MAP: tuple[dict[str, str], ...] = (
             "host-effect tests (`Fs`, `Stdio`, `MemFs`) require `--engine native`."
         ),
     },
+    {
+        "pattern": r"block comments|/\*",
+        "code": "BLOOD_SYNTAX_BLOCK_COMMENT",
+        "hint": "Blood has no `/* ... */` block comments; use `//` line comments only.",
+    },
+    {
+        "pattern": r"\bstd\.str\b",
+        "code": "BLOOD_STDLIB_NO_STD_STR",
+        "hint": (
+            "Blood has no `std.str` module; use string methods "
+            "(`s.len()`, `s.contains(sub)`, `s.split(sep)`, `s.trim()`) or `std.text.*`."
+        ),
+    },
 )
 
 _TELEMETRY_KEYS: frozenset[str] = frozenset({"work", "causes", "answers", "head", "roots"})
@@ -111,6 +124,22 @@ _TEXT_DIAG_RE = re.compile(
     r"^(?P<file>[^\s:]+\.blood):(?P<line>\d+)(?::(?P<col>\d+))?:\s*"
     r"(?:(?P<sev>error|warning|note)(?:\[(?P<code>[^\]]+)\])?:\s*)?(?P<msg>.+)$",
     re.IGNORECASE,
+)
+_QUERY_V2_HEADER_RE = re.compile(
+    r"^\[(?P<stage>[^\]]+)\]\s+(?:rejected\s+)?(?P<code>[A-Za-z0-9_.-]+):\s*(?P<rest>.+)$"
+)
+_QUERY_V2_AT_LOC_RE = re.compile(
+    r"(?<=\s)at\s+(?P<file>[^\s:()]+):(?P<line>\d+):(?P<col>\d+)(?:\s+\(expr\s+\d+\))?$"
+)
+_QUERY_V2_ARROW_LOC_RE = re.compile(
+    r"^\s*-->\s*(?P<file>[^\s:]+):(?P<line>\d+):(?P<col>\d+)\s*$"
+)
+_QUERY_V2_SNIPPET_RE = re.compile(r"^\s*\d+\s*\|\s*(?P<src>.+)$")
+_BLOOD_TEST_HEADER_RE = re.compile(
+    r"^(?P<test>[A-Za-z_][A-Za-z0-9_.-]*)\s+\(depth\s+\d+,[^)]+\)\s+(?:vm|native)\b"
+)
+_BLOOD_TEST_FAIL_RE = re.compile(
+    r"^\s+(?:fail(?:\s+cases=\d+)?|refused):\s*(?P<reason>.+)$"
 )
 
 
@@ -174,9 +203,107 @@ def _match_hint(
     return ""
 
 
+def _parse_query_v2_string(
+    raw_entry: str,
+    workspace: Path | None,
+    diagnostics_map: Sequence[Mapping[str, str]],
+) -> Diagnostic | None:
+    clean = strip_ansi(raw_entry).strip()
+    if not clean:
+        return None
+    lines = clean.splitlines()
+    first_line = lines[0].strip()
+    header_match = _QUERY_V2_HEADER_RE.match(first_line)
+    if header_match:
+        code = header_match.group("code").strip()
+        message = header_match.group("rest").strip()
+    else:
+        code = ""
+        message = first_line
+
+    file_name = "<unknown>"
+    line_no = 0
+    col_no = 0
+    at_match = _QUERY_V2_AT_LOC_RE.search(message)
+    if at_match:
+        file_name = at_match.group("file")
+        line_no = int(at_match.group("line"))
+        col_no = int(at_match.group("col"))
+        message = message[: at_match.start()].rstrip()
+
+    src_line = ""
+    for extra in lines[1:]:
+        if file_name == "<unknown>":
+            arrow = _QUERY_V2_ARROW_LOC_RE.match(extra)
+            if arrow:
+                file_name = arrow.group("file")
+                line_no = int(arrow.group("line"))
+                col_no = int(arrow.group("col"))
+                continue
+        if not src_line:
+            snip = _QUERY_V2_SNIPPET_RE.match(extra)
+            if snip:
+                src_line = snip.group("src").strip()
+
+    if not src_line and file_name != "<unknown>" and line_no > 0:
+        src_line = _read_source_line(workspace, file_name, line_no)
+
+    hint = _match_hint(message, code, src_line, diagnostics_map)
+    return Diagnostic(
+        file=file_name,
+        line=line_no,
+        column=col_no,
+        severity="error",
+        code=code,
+        message=message,
+        hint=hint,
+    )
+
+
+def _parse_blood_test_failures(
+    combined: str,
+    diagnostics_map: Sequence[Mapping[str, str]],
+) -> list[Diagnostic]:
+    results: list[Diagnostic] = []
+    seen: set[tuple[str, str]] = set()
+    current_test = ""
+    for raw_line in combined.splitlines():
+        if not raw_line.strip():
+            continue
+        header = _BLOOD_TEST_HEADER_RE.match(raw_line.strip())
+        if header:
+            current_test = header.group("test")
+            continue
+        if not raw_line[0].isspace():
+            current_test = ""
+            continue
+        fail_match = _BLOOD_TEST_FAIL_RE.match(raw_line)
+        if fail_match:
+            reason = fail_match.group("reason").strip()
+            test_name = current_test or "<test>"
+            key = (test_name, reason)
+            if key in seen:
+                continue
+            seen.add(key)
+            results.append(
+                Diagnostic(
+                    file=test_name,
+                    line=0,
+                    column=0,
+                    severity="error",
+                    code="TEST_FAILED",
+                    message=reason,
+                    hint=_match_hint(reason, "TEST_FAILED", "", diagnostics_map),
+                )
+            )
+    return results
+
+
 def _parse_json_diagnostics(
     raw_text: str,
     diagnostics_map: Sequence[Mapping[str, str]],
+    *,
+    workspace: Path | None = None,
 ) -> list[Diagnostic] | None:
     stripped = strip_ansi(raw_text).strip()
     if not stripped or stripped[0] not in "[{":
@@ -190,9 +317,9 @@ def _parse_json_diagnostics(
     if isinstance(parsed, dict):
         parsed = {k: v for k, v in parsed.items() if k not in _TELEMETRY_KEYS}
 
-    items: list[dict[str, Any]]
+    items: list[Any]
     if isinstance(parsed, list):
-        items = [x for x in parsed if isinstance(x, dict)]
+        items = [x for x in parsed if isinstance(x, (dict, str))]
     elif isinstance(parsed, dict):
         nested = None
         for key in ("diagnostics", "errors", "findings"):
@@ -200,7 +327,7 @@ def _parse_json_diagnostics(
                 nested = parsed[key]
                 break
         if nested is not None:
-            items = [x for x in nested if isinstance(x, dict)]
+            items = [x for x in nested if isinstance(x, (dict, str))]
         elif "message" in parsed:
             items = [parsed]
         else:
@@ -211,9 +338,22 @@ def _parse_json_diagnostics(
     results: list[Diagnostic] = []
     seen_keys: set[tuple[str, int, int, str, str]] = set()
     for entry in items:
-        file_name = str(entry.get("file") or entry.get("path") or "<unknown>")
+        if isinstance(entry, str):
+            diag = _parse_query_v2_string(entry, workspace, diagnostics_map)
+            if diag is None:
+                continue
+            dedup_key = (diag.file, diag.line, diag.column, diag.code, diag.message)
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            results.append(diag)
+            continue
+
         span = entry.get("span")
         span_dict = span if isinstance(span, dict) else {}
+        file_name = str(
+            entry.get("file") or entry.get("path") or span_dict.get("file") or "<unknown>"
+        )
         line = _safe_int(
             entry.get("line") if entry.get("line") is not None else span_dict.get("line")
         )
@@ -224,7 +364,7 @@ def _parse_json_diagnostics(
             col_raw = span_dict.get("col")
         col = _safe_int(col_raw)
         severity = str(entry.get("severity") or entry.get("level") or "error").lower()
-        code = str(entry.get("code") or entry.get("id") or "")
+        code = str(entry.get("code") or entry.get("id") or entry.get("rule") or "")
         message = strip_ansi(str(entry.get("message") or "")).strip()
         if not message:
             continue
@@ -232,9 +372,15 @@ def _parse_json_diagnostics(
         if dedup_key in seen_keys:
             continue
         seen_keys.add(dedup_key)
-        hint = str(entry.get("hint") or "").strip() or _match_hint(
-            message, code, "", diagnostics_map
-        )
+        raw_snippet = span_dict.get("snippet")
+        src_line = strip_ansi(raw_snippet) if isinstance(raw_snippet, str) else ""
+        if not src_line and file_name != "<unknown>" and line > 0:
+            src_line = _read_source_line(workspace, file_name, line)
+        raw_hint = entry.get("hint")
+        if not isinstance(raw_hint, str) or not raw_hint.strip():
+            raw_hint = entry.get("suggestion")
+        explicit_hint = strip_ansi(raw_hint).strip() if isinstance(raw_hint, str) else ""
+        hint = explicit_hint or _match_hint(message, code, src_line, diagnostics_map)
         results.append(
             Diagnostic(
                 file=file_name,
@@ -258,7 +404,7 @@ def parse_diagnostics(
 ) -> tuple[Diagnostic, ...]:
     """Parse JSON or text diagnostics from Blood CLI output."""
     for stream in (stdout, stderr):
-        parsed_json = _parse_json_diagnostics(stream, diagnostics_map)
+        parsed_json = _parse_json_diagnostics(stream, diagnostics_map, workspace=workspace)
         if parsed_json:
             return tuple(parsed_json)
 
@@ -289,9 +435,17 @@ def parse_diagnostics(
             )
         )
 
+    if not found:
+        found.extend(_parse_blood_test_failures(combined, diagnostics_map))
+
     if not found and combined.strip():
-        first_line = combined.strip().splitlines()[0][:240]
-        hint = _match_hint(first_line, "", "", diagnostics_map)
+        meaningful = [
+            ln.strip()
+            for ln in combined.splitlines()
+            if ln.strip() and not ln.strip().startswith("query-v2 test ")
+        ]
+        excerpt = " | ".join(meaningful[:6])[:600] if meaningful else combined.strip()[:240]
+        hint = _match_hint(excerpt, "", "", diagnostics_map)
         found.append(
             Diagnostic(
                 file="<stderr>",
@@ -299,7 +453,7 @@ def parse_diagnostics(
                 column=0,
                 severity="error",
                 code="",
-                message=first_line,
+                message=excerpt,
                 hint=hint,
             )
         )
@@ -307,16 +461,16 @@ def parse_diagnostics(
 
 
 def _read_source_line(workspace: Path | None, rel_file: str, line_no: int) -> str:
-    if workspace is None or line_no <= 0:
+    if workspace is None or line_no <= 0 or "\x00" in rel_file:
         return ""
-    candidate = (workspace / rel_file).resolve()
     try:
+        candidate = (workspace / rel_file).resolve()
         candidate.relative_to(workspace.resolve())
-    except ValueError:
+        if not candidate.is_file():
+            return ""
+        lines = candidate.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except (ValueError, OSError):
         return ""
-    if not candidate.is_file():
-        return ""
-    lines = candidate.read_text(encoding="utf-8", errors="ignore").splitlines()
     if 1 <= line_no <= len(lines):
         return lines[line_no - 1]
     return ""
@@ -363,14 +517,16 @@ def _read_context_window(
     line_no: int,
     radius: int,
 ) -> str:
-    candidate = (workspace / rel_file).resolve()
+    if "\x00" in rel_file:
+        return ""
     try:
+        candidate = (workspace / rel_file).resolve()
         candidate.relative_to(workspace.resolve())
-    except ValueError:
+        if not candidate.is_file():
+            return ""
+        lines = candidate.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except (ValueError, OSError):
         return ""
-    if not candidate.is_file():
-        return ""
-    lines = candidate.read_text(encoding="utf-8", errors="ignore").splitlines()
     start = max(1, line_no - radius)
     end = min(len(lines), line_no + radius)
     rendered = []
