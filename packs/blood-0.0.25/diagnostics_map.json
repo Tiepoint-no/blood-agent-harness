@@ -1,0 +1,32 @@
+[
+  {
+    "code": "BLOOD_SYNTAX_MUT",
+    "hint": "Blood passes mutable arguments as call-site `mut name`, not `&mut name`.",
+    "pattern": "&mut\\b"
+  },
+  {
+    "code": "BLOOD_SYNTAX_ENUM_DOT",
+    "hint": "Blood enum variants require a leading dot: `.Some(x)`, `.None`, `.Ok(x)`, `.Err(e)`.",
+    "pattern": "\\b(?:Some|None|Ok|Err)\\s*\\(|\\bNone\\b"
+  },
+  {
+    "code": "BLOOD_EFFECT_FAILS",
+    "hint": "Blood uses typed `fails { ErrorType }` clauses with `fail`, `try`, `?`, and `catch { ... }`, not Rust `Result<T, E>`.",
+    "pattern": "\\bResult\\s*<"
+  },
+  {
+    "code": "BLOOD_EFFECT_NEEDS",
+    "hint": "Declare required ambient effects in the function signature (`needs { std.sys.Fs }`) without widening package.blood caps.",
+    "pattern": "needs\\s*\\{|missing capability|effect|undeclared.*needs"
+  },
+  {
+    "code": "BLOOD_EFFECT_UNHANDLED_FAIL",
+    "hint": "Either propagate with `?` and list the error in `fails { ... }`, inspect with `try expr`, or handle with `catch { ... }`.",
+    "pattern": "unhandled.*fail|fails\\s*\\{|cannot propagate"
+  },
+  {
+    "code": "BLOOD_SYNTAX_RUST_TRANSFER",
+    "hint": "Blood uses `namespace`, dotted `std.*` paths (no `use std::`), and `is` / `catch` pattern matching.",
+    "pattern": "\\bmatch\\b|\\buse\\s+std::"
+  }
+]

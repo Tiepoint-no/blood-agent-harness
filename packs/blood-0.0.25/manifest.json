@@ -1,0 +1,29 @@
+{
+  "blood_version": "0.0.25",
+  "capabilities": {
+    "has_check": true,
+    "has_lint": true,
+    "has_lint_json": false,
+    "has_native_test": true,
+    "has_rewrite": false,
+    "has_verify": false,
+    "has_vm_test": true,
+    "semver": "0.0.25",
+    "supports_frozen": true,
+    "version_line": "blood 0.0.25"
+  },
+  "compiler_sha256": "",
+  "pack_sha256": "cdbf49011492491e0a4c81833ea32b1639c0b20ee68de44a2fe82921d2dd9593",
+  "schema": "blood_toolchain_pack_v1",
+  "skill_sha256": {
+    "compact": "14801f80545926901c04dc7b164b89880af9241ee6e292843953276c7a631a72",
+    "full": "31b772b5600e53b1fe2df1f73bc2d0196cf13f1071b263a7c0ef27be722f22a9",
+    "micro": "aad15bb440dd0b340358409a4c000efbc830e217f667aa9640aeaef31dd339fd"
+  },
+  "skill_token_estimates": {
+    "compact": 415,
+    "full": 586,
+    "micro": 236
+  },
+  "snippet_checks": []
+}

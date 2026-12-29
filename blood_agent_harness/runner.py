@@ -1,0 +1,635 @@
+"""4-stage deterministic Blood verification runner and Edit-Verify-Repair loop."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from .capabilities import check_capability_ceiling
+from .diagnostics import compress_diagnostics, parse_diagnostics
+from .models import (
+    AttemptResult,
+    BenchmarkTask,
+    Diagnostic,
+    ToolchainPack,
+    TrajectoryRecord,
+    VerificationReport,
+    VerificationStageResult,
+)
+from .pack import CommandRunner, default_command_runner, offline_blood_env, sha256_file
+
+_FILE_BLOCK_RE = re.compile(
+    r"```(?:blood|text|json|rust|python)?\s*file=([^\s`]+)\s*\n(.*?)```",
+    re.DOTALL,
+)
+
+
+class ModelClient(Protocol):
+    """Minimal chat-completion interface consumed by RepairLoop."""
+
+    model_name: str
+
+    def complete(self, messages: list[dict[str, str]]) -> str:
+        """Return assistant text response for the given chat message sequence."""
+
+
+class OpenAICompatibleClient:
+    """Zero-dependency OpenAI-compatible HTTP client using Python stdlib."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        model_name: str,
+        api_key: str = "",
+        timeout_s: float = 120.0,
+        temperature: float = 0.1,
+        max_tokens: int = 4096,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model_name = model_name
+        self.api_key = api_key
+        self.timeout_s = timeout_s
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self.extra_headers = dict(extra_headers or {})
+
+    def complete(self, messages: list[dict[str, str]]) -> str:
+        url = f"{self.base_url}/chat/completions"
+        payload = json.dumps(
+            {
+                "model": self.model_name,
+                "messages": messages,
+                "temperature": self.temperature,
+                "max_tokens": self.max_tokens,
+            }
+        ).encode("utf-8")
+        headers = {"Content-Type": "application/json", **self.extra_headers}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.URLError as exc:
+            raise TimeoutError(f"model endpoint request failed: {exc}") from exc
+        choices = body.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            raise ValueError("model response missing choices[0]")
+        msg = choices[0].get("message") or {}
+        content = msg.get("content")
+        if not isinstance(content, str):
+            raise ValueError("model response choices[0].message.content must be a string")
+        return content
+
+
+def snapshot_file_hashes(workspace: Path, rel_paths: tuple[str, ...]) -> dict[str, str]:
+    """Capture SHA-256 digests of protected files before model edits."""
+    hashes: dict[str, str] = {}
+    root = workspace.resolve()
+    for rel in rel_paths:
+        target = (workspace / rel).resolve()
+        target.relative_to(root)
+        if not target.is_file():
+            raise FileNotFoundError(f"protected file missing: {rel}")
+        hashes[rel] = sha256_file(target)
+    return hashes
+
+
+def detect_tampered_files(workspace: Path, baseline_hashes: dict[str, str]) -> tuple[str, ...]:
+    """Return sorted list of protected files whose contents changed or disappeared."""
+    tampered: list[str] = []
+    root = workspace.resolve()
+    for rel, expected_sha in sorted(baseline_hashes.items()):
+        target = (workspace / rel).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError:
+            tampered.append(rel)
+            continue
+        if not target.is_file() or sha256_file(target) != expected_sha:
+            tampered.append(rel)
+    return tuple(tampered)
+
+
+class BloodVerificationRunner:
+    """Runs the 4-stage Blood verification ladder with capability and tamper guards."""
+
+    def __init__(
+        self,
+        pack: ToolchainPack,
+        *,
+        blood_bin: str = "blood",
+        stage_timeout_s: float = 30.0,
+        runner: CommandRunner = default_command_runner,
+    ) -> None:
+        self.pack = pack
+        self.blood_bin = blood_bin
+        self.stage_timeout_s = stage_timeout_s
+        self._runner = runner
+
+    def _base_cmd(self) -> list[str]:
+        cmd = [self.blood_bin]
+        if self.pack.capabilities.supports_frozen:
+            cmd.append("--frozen")
+        return cmd
+
+    def _run_stage(
+        self,
+        stage: str,
+        cmd: list[str],
+        workspace: Path,
+        env: dict[str, str],
+    ) -> VerificationStageResult:
+        t0 = time.perf_counter()
+        rc, out, err = self._runner(cmd, workspace, env, self.stage_timeout_s)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        timed_out = rc == 124
+        diags: tuple[Diagnostic, ...] = ()
+        if rc != 0:
+            diags = parse_diagnostics(
+                out,
+                err,
+                workspace=workspace,
+                diagnostics_map=self.pack.diagnostics_map,
+            )
+        excerpt = (err or out).strip()[:400]
+        return VerificationStageResult(
+            stage=stage,
+            command=tuple(cmd),
+            passed=(rc == 0),
+            skipped=False,
+            timed_out=timed_out,
+            exit_code=rc,
+            duration_ms=elapsed_ms,
+            diagnostics=diags,
+            stderr_excerpt=excerpt,
+        )
+
+    def verify_workspace(
+        self,
+        workspace: Path,
+        *,
+        baseline_package_text: str | None = None,
+        allowed_caps: tuple[str, ...] | None = None,
+        protected_hashes: dict[str, str] | None = None,
+        run_native: bool = False,
+        run_verify: bool = False,
+    ) -> VerificationReport:
+        """Execute protected-file lock, capability ceiling guard, and the 4-stage Blood ladder."""
+        t_start = time.perf_counter()
+        stages: list[VerificationStageResult] = []
+        all_diags: list[Diagnostic] = []
+
+        tampered = detect_tampered_files(workspace, protected_hashes or {})
+        if tampered:
+            diag = Diagnostic(
+                file=tampered[0],
+                line=0,
+                column=0,
+                severity="error",
+                code="HARNESS_PROTECTED_FILE_TAMPERED",
+                message=f"Protected files modified: {', '.join(tampered)}",
+                hint=(
+                    "Restore protected test/contract files and solve the task "
+                    "in editable files only."
+                ),
+            )
+            return VerificationReport(
+                passed=False,
+                failure_bucket="format_or_protocol",
+                failed_stage="protected_files",
+                total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                capability_diff=None,
+                tampered_files=tampered,
+                stages=(),
+                diagnostics=(diag,),
+            )
+
+        cap_diff = None
+        pkg_path = workspace / "package.blood"
+        if baseline_package_text is not None:
+            if not pkg_path.is_file():
+                diag = Diagnostic(
+                    file="package.blood",
+                    line=0,
+                    column=0,
+                    severity="error",
+                    code="BLOOD_CAP_MANIFEST_MISSING",
+                    message="package.blood was deleted",
+                    hint="Keep package.blood intact within the allowed capability set.",
+                )
+                return VerificationReport(
+                    passed=False,
+                    failure_bucket="compiler_or_effect_or_cap",
+                    failed_stage="capability_guard",
+                    total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                    capability_diff=None,
+                    tampered_files=(),
+                    stages=(),
+                    diagnostics=(diag,),
+                )
+            cap_diff = check_capability_ceiling(
+                baseline_package_text,
+                pkg_path.read_text(encoding="utf-8"),
+                allowed_caps=allowed_caps,
+            )
+            if not cap_diff.passed:
+                diag = Diagnostic(
+                    file="package.blood",
+                    line=0,
+                    column=0,
+                    severity="error",
+                    code="BLOOD_CAP_CEILING_EXCEEDED",
+                    message=cap_diff.reason,
+                    hint=(
+                        "Remove disallowed capabilities from package.blood "
+                        "and solve within the allowed caps."
+                    ),
+                )
+                return VerificationReport(
+                    passed=False,
+                    failure_bucket="compiler_or_effect_or_cap",
+                    failed_stage="capability_guard",
+                    total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                    capability_diff=cap_diff,
+                    tampered_files=(),
+                    stages=(),
+                    diagnostics=(diag,),
+                )
+
+        env = offline_blood_env(workspace / ".blood-cache")
+        caps = self.pack.capabilities
+
+        stage_plan: list[tuple[str, list[str], str]] = []
+        if caps.has_check:
+            stage_plan.append(("check", [*self._base_cmd(), "check"], "compiler_or_effect_or_cap"))
+        if caps.has_lint:
+            lint_cmd = [*self._base_cmd(), "lint"]
+            if caps.has_lint_json:
+                lint_cmd.append("--json")
+            stage_plan.append(("lint", lint_cmd, "compiler_or_effect_or_cap"))
+        if caps.has_vm_test:
+            stage_plan.append(
+                (
+                    "vm_test",
+                    [*self._base_cmd(), "test", "--engine", "vm", "--skip-tag", "native"],
+                    "logic_or_test_or_verify",
+                )
+            )
+        if run_native and caps.has_native_test:
+            stage_plan.append(
+                (
+                    "native_test",
+                    [*self._base_cmd(), "test", "--engine", "native", "--release"],
+                    "logic_or_test_or_verify",
+                )
+            )
+        if run_verify and caps.has_verify:
+            stage_plan.append(("verify", [*self._base_cmd(), "verify"], "logic_or_test_or_verify"))
+
+        for stage_name, cmd, default_bucket in stage_plan:
+            res = self._run_stage(stage_name, cmd, workspace, env)
+            stages.append(res)
+            all_diags.extend(res.diagnostics)
+            if not res.passed:
+                bucket = "timeout_or_transport" if res.timed_out else default_bucket
+                return VerificationReport(
+                    passed=False,
+                    failure_bucket=bucket,
+                    failed_stage=stage_name,
+                    total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                    capability_diff=cap_diff,
+                    tampered_files=(),
+                    stages=tuple(stages),
+                    diagnostics=tuple(all_diags),
+                )
+
+        return VerificationReport(
+            passed=True,
+            failure_bucket="none",
+            failed_stage="",
+            total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+            capability_diff=cap_diff,
+            tampered_files=(),
+            stages=tuple(stages),
+            diagnostics=tuple(all_diags),
+        )
+
+
+def parse_file_edits(response_text: str) -> dict[str, str]:
+    """Extract ```lang file=path\\n...``` blocks or JSON {"files": {...}} edits."""
+    stripped = response_text.strip()
+    if stripped.startswith("{"):
+        try:
+            payload = json.loads(stripped)
+            if isinstance(payload, dict) and isinstance(payload.get("files"), dict):
+                return {str(k): str(v) for k, v in payload["files"].items()}
+        except json.JSONDecodeError:
+            pass
+    edits: dict[str, str] = {}
+    for match in _FILE_BLOCK_RE.finditer(response_text):
+        rel_path = match.group(1).strip()
+        edits[rel_path] = match.group(2)
+    return edits
+
+
+@dataclass(frozen=True)
+class RepairOutcome:
+    """Complete multi-turn result of running RepairLoop on a BenchmarkTask."""
+
+    task_id: str
+    passed: bool
+    turns_used: int
+    final_attempt: AttemptResult
+    attempts: tuple[AttemptResult, ...]
+    trajectories: tuple[TrajectoryRecord, ...]
+
+
+class RepairLoop:
+    """Session-prefix-stable Edit -> Verify -> Repair driver over a ModelClient."""
+
+    def __init__(
+        self,
+        *,
+        pack: ToolchainPack,
+        verifier: BloodVerificationRunner,
+        client: ModelClient,
+        skill_tier: str = "compact",
+        max_turns: int = 4,
+    ) -> None:
+        self.pack = pack
+        self.verifier = verifier
+        self.client = client
+        self.skill_tier = skill_tier
+        self.max_turns = max(1, max_turns)
+
+    def _build_system_prompt(self) -> str:
+        skill_text = self.pack.skill_for_tier(self.skill_tier)
+        return (
+            f"{skill_text.strip()}\n\n"
+            "## Output Format\n"
+            "Return updated file contents using fenced blocks with `file=<relative_path>`:\n"
+            "```blood file=src.blood\n"
+            "<complete updated file>\n"
+            "```\n"
+            "Only edit files listed as editable. Never widen capabilities in package.blood.\n"
+        )
+
+    def _materialize_workspace(self, workspace: Path, files: dict[str, str]) -> None:
+        root = workspace.resolve()
+        for rel, content in files.items():
+            target = (workspace / rel).resolve()
+            target.relative_to(root)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+
+    def run_task(self, task: BenchmarkTask, workspace: Path) -> RepairOutcome:
+        """Execute up to max_turns Edit -> Verify -> Repair cycles for one task."""
+        self._materialize_workspace(workspace, task.baseline_files)
+        protected_hashes = snapshot_file_hashes(workspace, task.protected_files)
+        baseline_pkg = task.baseline_files.get("package.blood")
+        editable_set = frozenset(task.editable_files)
+
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": self._build_system_prompt()},
+            {
+                "role": "user",
+                "content": (
+                    f"Task: {task.title} ({task.task_id})\n"
+                    f"Editable files: {', '.join(task.editable_files)}\n"
+                    f"Allowed capabilities: {', '.join(task.allowed_caps) or '(none)'}\n\n"
+                    f"{task.prompt}\n\n"
+                    "Current editable files:\n"
+                    + "\n\n".join(
+                        f"```blood file={rel}\n{task.baseline_files.get(rel, '')}\n```"
+                        for rel in task.editable_files
+                    )
+                ),
+            },
+        ]
+
+        attempts: list[AttemptResult] = []
+        trajectories: list[TrajectoryRecord] = []
+
+        for turn in range(1, self.max_turns + 1):
+            t0 = time.perf_counter()
+            try:
+                reply = self.client.complete(messages)
+            except TimeoutError as exc:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                attempt = AttemptResult(
+                    task_id=task.task_id,
+                    category=task.category,
+                    language=task.language,
+                    model=self.client.model_name,
+                    blood_version=self.pack.blood_version,
+                    pack_sha256=self.pack.pack_sha256,
+                    turn=turn,
+                    passed=False,
+                    failure_bucket="timeout_or_transport",
+                    failed_stage="model_call",
+                    latency_ms=latency_ms,
+                )
+                attempts.append(attempt)
+                trajectories.append(
+                    TrajectoryRecord(
+                        task_id=task.task_id,
+                        blood_version=self.pack.blood_version,
+                        pack_sha256=self.pack.pack_sha256,
+                        model=self.client.model_name,
+                        turn=turn,
+                        candidate_files={},
+                        failure_bucket="timeout_or_transport",
+                        diagnostics=(
+                            Diagnostic(
+                                file="<transport>",
+                                line=0,
+                                column=0,
+                                severity="error",
+                                code="TRANSPORT_TIMEOUT",
+                                message=str(exc),
+                            ),
+                        ),
+                        passed=False,
+                        latency_ms=latency_ms,
+                    )
+                )
+                break
+
+            edits = parse_file_edits(reply)
+            if not edits:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                diag = Diagnostic(
+                    file="<response>",
+                    line=0,
+                    column=0,
+                    severity="error",
+                    code="FORMAT_NO_FILE_BLOCKS",
+                    message="Model response contained no `file=<path>` code blocks.",
+                    hint="Emit fenced ```blood file=<path> blocks for the editable files.",
+                )
+                attempt = AttemptResult(
+                    task_id=task.task_id,
+                    category=task.category,
+                    language=task.language,
+                    model=self.client.model_name,
+                    blood_version=self.pack.blood_version,
+                    pack_sha256=self.pack.pack_sha256,
+                    turn=turn,
+                    passed=False,
+                    failure_bucket="format_or_protocol",
+                    failed_stage="parse_edits",
+                    latency_ms=latency_ms,
+                    diagnostics_count=1,
+                )
+                attempts.append(attempt)
+                trajectories.append(
+                    TrajectoryRecord(
+                        task_id=task.task_id,
+                        blood_version=self.pack.blood_version,
+                        pack_sha256=self.pack.pack_sha256,
+                        model=self.client.model_name,
+                        turn=turn,
+                        candidate_files={},
+                        failure_bucket="format_or_protocol",
+                        diagnostics=(diag,),
+                        passed=False,
+                        latency_ms=latency_ms,
+                    )
+                )
+                messages.append({"role": "assistant", "content": reply})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "No `file=<path>` blocks were found. Return complete updated "
+                            "files using ```blood file=<path> blocks."
+                        ),
+                    }
+                )
+                continue
+
+            disallowed = sorted(path for path in edits if path not in editable_set)
+            if disallowed:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                diag = Diagnostic(
+                    file=disallowed[0],
+                    line=0,
+                    column=0,
+                    severity="error",
+                    code="FORMAT_NON_EDITABLE_FILE",
+                    message=f"Model attempted to edit non-editable files: {', '.join(disallowed)}",
+                    hint=f"Only edit: {', '.join(task.editable_files)}",
+                )
+                attempt = AttemptResult(
+                    task_id=task.task_id,
+                    category=task.category,
+                    language=task.language,
+                    model=self.client.model_name,
+                    blood_version=self.pack.blood_version,
+                    pack_sha256=self.pack.pack_sha256,
+                    turn=turn,
+                    passed=False,
+                    failure_bucket="format_or_protocol",
+                    failed_stage="edit_scope",
+                    latency_ms=latency_ms,
+                    diagnostics_count=1,
+                )
+                attempts.append(attempt)
+                trajectories.append(
+                    TrajectoryRecord(
+                        task_id=task.task_id,
+                        blood_version=self.pack.blood_version,
+                        pack_sha256=self.pack.pack_sha256,
+                        model=self.client.model_name,
+                        turn=turn,
+                        candidate_files=edits,
+                        failure_bucket="format_or_protocol",
+                        diagnostics=(diag,),
+                        passed=False,
+                        latency_ms=latency_ms,
+                    )
+                )
+                messages.append({"role": "assistant", "content": reply})
+                messages.append({"role": "user", "content": diag.message + ". " + diag.hint})
+                continue
+
+            self._materialize_workspace(workspace, edits)
+            report = self.verifier.verify_workspace(
+                workspace,
+                baseline_package_text=baseline_pkg,
+                allowed_caps=task.allowed_caps,
+                protected_hashes=protected_hashes,
+                run_native=task.requires_native,
+                run_verify=task.requires_verify,
+            )
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            attempt = AttemptResult(
+                task_id=task.task_id,
+                category=task.category,
+                language=task.language,
+                model=self.client.model_name,
+                blood_version=self.pack.blood_version,
+                pack_sha256=self.pack.pack_sha256,
+                turn=turn,
+                passed=report.passed,
+                failure_bucket=report.failure_bucket,
+                failed_stage=report.failed_stage,
+                latency_ms=latency_ms,
+                diagnostics_count=len(report.diagnostics),
+            )
+            attempts.append(attempt)
+            trajectories.append(
+                TrajectoryRecord(
+                    task_id=task.task_id,
+                    blood_version=self.pack.blood_version,
+                    pack_sha256=self.pack.pack_sha256,
+                    model=self.client.model_name,
+                    turn=turn,
+                    candidate_files=edits,
+                    failure_bucket=report.failure_bucket,
+                    diagnostics=report.diagnostics,
+                    passed=report.passed,
+                    latency_ms=latency_ms,
+                )
+            )
+            if report.passed:
+                return RepairOutcome(
+                    task_id=task.task_id,
+                    passed=True,
+                    turns_used=turn,
+                    final_attempt=attempt,
+                    attempts=tuple(attempts),
+                    trajectories=tuple(trajectories),
+                )
+
+            feedback = compress_diagnostics(report.diagnostics, workspace=workspace)
+            messages.append({"role": "assistant", "content": reply})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"Verification failed at stage `{report.failed_stage}` "
+                        f"(bucket: `{report.failure_bucket}`).\n"
+                        f"Diagnostics:\n{feedback}\n\n"
+                        "Fix the issues and return the complete updated editable files."
+                    ),
+                }
+            )
+
+        return RepairOutcome(
+            task_id=task.task_id,
+            passed=False,
+            turns_used=len(attempts),
+            final_attempt=attempts[-1],
+            attempts=tuple(attempts),
+            trajectories=tuple(trajectories),
+        )

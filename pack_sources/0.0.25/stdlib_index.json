@@ -1,0 +1,14 @@
+{
+  "blood_version": "0.0.25",
+  "symbols": {
+    "std.crypto.sha256": "fn(bytes: [u8]) -> [u8; 32] (cryptographic SHA-256 digest)",
+    "std.enc.hex_str": "fn(bytes: [u8]) -> str (lowercase hexadecimal encoding)",
+    "std.json.Cursor.new": "fn(text: str) -> std.json.Cursor (streaming JSON cursor; fields via .field(name)?, arrays via .next_elem()?)",
+    "std.num.min": "fn(a: u64, b: u64) -> u64 (minimum of two unsigned integers)",
+    "std.num.parse_u64": "fn(text: str) -> u64 fails { std.Malformed, std.Overflow }",
+    "std.sys.Fs": "ambient filesystem capability effect used in `needs { std.sys.Fs }`",
+    "std.sys.IoError": "typed I/O failure effect used in `fails { std.sys.IoError }`",
+    "std.text.ascii_lower_str": "fn(text: str) -> str (ASCII lowercase normalization)",
+    "pkg.verify": "finite-state model checker package for bounded state-machine invariants"
+  }
+}

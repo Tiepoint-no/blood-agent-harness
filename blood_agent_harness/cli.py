@@ -1,0 +1,243 @@
+"""CLI entrypoint for blood-agent-harness (`blood-harness`)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from .benchmark import load_tasks, summarize_attempts, verify_task_integrity
+from .diagnostics import load_diagnostics_map
+from .models import CliCapabilities
+from .pack import (
+    atomic_write_text,
+    build_pack,
+    load_pack,
+    probe_compiler,
+    sha256_file,
+    upgrade_dry_run,
+)
+from .runner import BloodVerificationRunner, OpenAICompatibleClient, RepairLoop
+
+
+def _cmd_pack_build(args: argparse.Namespace) -> dict[str, Any]:
+    if args.probe_compiler:
+        caps = probe_compiler(args.blood_bin)
+        blood_version = args.version or caps.semver
+        compiler_path = Path(args.blood_bin)
+        compiler_sha = sha256_file(compiler_path) if compiler_path.is_file() else ""
+    else:
+        if not args.version:
+            raise ValueError("--version is required when --probe-compiler is not set")
+        blood_version = args.version
+        compiler_sha = args.compiler_sha256 or ""
+        caps = CliCapabilities(
+            version_line=f"blood {blood_version}",
+            semver=blood_version,
+            has_check=True,
+            has_lint=True,
+            has_lint_json=args.lint_json,
+            has_vm_test=True,
+            has_native_test=True,
+            has_verify=args.has_verify,
+            has_rewrite=args.has_rewrite,
+            supports_frozen=True,
+        )
+
+    upstream_md = Path(args.upstream_skill).read_text(encoding="utf-8")
+    pitfalls_md = Path(args.pitfalls).read_text(encoding="utf-8")
+    exemplars_md = Path(args.exemplars).read_text(encoding="utf-8") if args.exemplars else ""
+    stdlib_index = (
+        json.loads(Path(args.stdlib_index).read_text(encoding="utf-8")) if args.stdlib_index else {}
+    )
+    diag_map = load_diagnostics_map(Path(args.diagnostics_map) if args.diagnostics_map else None)
+    pack = build_pack(
+        out_dir=Path(args.out),
+        blood_version=blood_version,
+        capabilities=caps,
+        upstream_skill_md=upstream_md,
+        pitfalls_md=pitfalls_md,
+        exemplars_md=exemplars_md,
+        stdlib_index=stdlib_index,
+        diagnostics_map=diag_map,
+        compiler_sha256=compiler_sha,
+        verify_with_compiler=args.verify_snippets,
+        blood_bin=args.blood_bin,
+    )
+    return pack.to_manifest_dict()
+
+
+def _cmd_pack_upgrade(args: argparse.Namespace) -> dict[str, Any]:
+    old_pack = load_pack(Path(args.from_pack))
+    new_pack = load_pack(Path(args.to_pack))
+    report = upgrade_dry_run(
+        old_pack=old_pack,
+        new_pack=new_pack,
+        canary_workspace=Path(args.canary_workspace) if args.canary_workspace else None,
+        blood_bin=args.blood_bin,
+    )
+    return report.to_dict()
+
+
+def _cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
+    pack = load_pack(Path(args.pack))
+    workspace = Path(args.workspace)
+    pkg_path = workspace / "package.blood"
+    baseline_pkg = pkg_path.read_text(encoding="utf-8") if pkg_path.is_file() else None
+    allowed_caps = tuple(args.allowed_caps) if args.allowed_caps is not None else None
+    verifier = BloodVerificationRunner(
+        pack,
+        blood_bin=args.blood_bin,
+        stage_timeout_s=args.timeout_s,
+    )
+    report = verifier.verify_workspace(
+        workspace,
+        baseline_package_text=baseline_pkg,
+        allowed_caps=allowed_caps,
+        run_native=args.native,
+        run_verify=args.verify,
+    )
+    return report.to_dict()
+
+
+def _cmd_check_tasks(args: argparse.Namespace) -> dict[str, Any]:
+    pack = load_pack(Path(args.pack))
+    tasks = load_tasks(Path(args.tasks_dir))
+    verifier = BloodVerificationRunner(pack, blood_bin=args.blood_bin)
+    results = [verify_task_integrity(task, verifier).to_dict() for task in tasks]
+    return {
+        "tasks_checked": len(results),
+        "all_valid": all(item["valid"] for item in results),
+        "results": results,
+    }
+
+
+def _cmd_run_eval(args: argparse.Namespace) -> dict[str, Any]:
+    pack = load_pack(Path(args.pack))
+    tasks = load_tasks(Path(args.tasks_dir))
+    verifier = BloodVerificationRunner(
+        pack,
+        blood_bin=args.blood_bin,
+        stage_timeout_s=args.timeout_s,
+    )
+    api_key = os.environ.get(args.api_key_env, "") if args.api_key_env else ""
+    client = OpenAICompatibleClient(
+        base_url=args.base_url,
+        model_name=args.model,
+        api_key=api_key,
+        timeout_s=args.model_timeout_s,
+        extra_headers={"X-Blood-Pack-SHA256": pack.pack_sha256},
+    )
+    loop = RepairLoop(
+        pack=pack,
+        verifier=verifier,
+        client=client,
+        skill_tier=args.tier,
+        max_turns=args.max_turns,
+    )
+    all_attempts = []
+    trajectories_lines: list[str] = []
+    for task in tasks:
+        with tempfile.TemporaryDirectory(prefix=f"blood_eval_{task.task_id}_") as tmp:
+            outcome = loop.run_task(task, Path(tmp))
+            all_attempts.extend(outcome.attempts)
+            for traj in outcome.trajectories:
+                trajectories_lines.append(json.dumps(traj.to_dict(), sort_keys=True))
+
+    if args.trajectories_out:
+        atomic_write_text(Path(args.trajectories_out), "\n".join(trajectories_lines) + "\n")
+    summary = summarize_attempts(all_attempts)
+    result = {
+        "blood_version": pack.blood_version,
+        "pack_sha256": pack.pack_sha256,
+        "model": args.model,
+        "tier": args.tier,
+        "max_turns": args.max_turns,
+        "summary": summary.to_dict(),
+    }
+    if args.out:
+        atomic_write_text(Path(args.out), json.dumps(result, indent=2, sort_keys=True) + "\n")
+    return result
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="blood-harness",
+        description="Version-adaptive compiler-in-the-loop agent harness for Blood.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_build = sub.add_parser("pack-build", help="Compile an immutable Blood Toolchain Pack.")
+    p_build.add_argument("--out", required=True)
+    p_build.add_argument("--version", default="")
+    p_build.add_argument("--upstream-skill", required=True)
+    p_build.add_argument("--pitfalls", required=True)
+    p_build.add_argument("--exemplars", default="")
+    p_build.add_argument("--stdlib-index", default="")
+    p_build.add_argument("--diagnostics-map", default="")
+    p_build.add_argument("--compiler-sha256", default="")
+    p_build.add_argument("--blood-bin", default="blood")
+    p_build.add_argument("--probe-compiler", action="store_true")
+    p_build.add_argument("--verify-snippets", action="store_true")
+    p_build.add_argument("--lint-json", action="store_true")
+    p_build.add_argument("--has-verify", action="store_true")
+    p_build.add_argument("--has-rewrite", action="store_true")
+
+    p_upg = sub.add_parser("pack-upgrade", help="Diff two packs and dry-run canary upgrade.")
+    p_upg.add_argument("--from-pack", required=True)
+    p_upg.add_argument("--to-pack", required=True)
+    p_upg.add_argument("--canary-workspace", default="")
+    p_upg.add_argument("--blood-bin", default="blood")
+
+    p_ver = sub.add_parser("verify", help="Run the 4-stage Blood verification ladder.")
+    p_ver.add_argument("--pack", required=True)
+    p_ver.add_argument("--workspace", required=True)
+    p_ver.add_argument("--allowed-caps", nargs="*", default=None)
+    p_ver.add_argument("--native", action="store_true")
+    p_ver.add_argument("--verify", action="store_true")
+    p_ver.add_argument("--blood-bin", default="blood")
+    p_ver.add_argument("--timeout-s", type=float, default=30.0)
+
+    p_chk = sub.add_parser("check-tasks", help="Enforce R3 baseline-fails/reference-passes gate.")
+    p_chk.add_argument("--pack", required=True)
+    p_chk.add_argument("--tasks-dir", required=True)
+    p_chk.add_argument("--blood-bin", default="blood")
+
+    p_eval = sub.add_parser(
+        "run-eval", help="Run multi-turn Blood eval against an OpenAI-compatible model."
+    )
+    p_eval.add_argument("--pack", required=True)
+    p_eval.add_argument("--tasks-dir", required=True)
+    p_eval.add_argument("--base-url", required=True)
+    p_eval.add_argument("--model", required=True)
+    p_eval.add_argument("--api-key-env", default="OPENAI_API_KEY")
+    p_eval.add_argument("--tier", default="compact", choices=("micro", "compact", "full"))
+    p_eval.add_argument("--max-turns", type=int, default=4)
+    p_eval.add_argument("--blood-bin", default="blood")
+    p_eval.add_argument("--timeout-s", type=float, default=30.0)
+    p_eval.add_argument("--model-timeout-s", type=float, default=120.0)
+    p_eval.add_argument("--out", default="")
+    p_eval.add_argument("--trajectories-out", default="")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    handlers = {
+        "pack-build": _cmd_pack_build,
+        "pack-upgrade": _cmd_pack_upgrade,
+        "verify": _cmd_verify,
+        "check-tasks": _cmd_check_tasks,
+        "run-eval": _cmd_run_eval,
+    }
+    result = handlers[args.command](args)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

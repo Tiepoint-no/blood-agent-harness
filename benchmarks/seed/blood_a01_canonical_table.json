@@ -1,0 +1,21 @@
+{
+  "task_id": "blood_a01_canonical_table",
+  "title": "Parse canonical double-tab manifest rows",
+  "category": "A_parsers",
+  "language": "blood",
+  "blood_version": "0.0.25",
+  "prompt": "Fix `parse_row` in `parser.blood` so it rejects non-canonical integers (such as leading zeros like `007`), carriage returns, or wrong column counts by failing with `ParseError { reason: ... }`. Keep `package.blood` capability-free.",
+  "editable_files": ["parser.blood"],
+  "protected_files": ["package.blood", "parser_tests.blood"],
+  "allowed_caps": [],
+  "requires_native": false,
+  "requires_verify": false,
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"canonical_table\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "parser.blood": "namespace canonical_table\n\npriv struct ParseError { reason: str }\npriv struct Row { name: str, size: u64 }\n\npriv fn parse_row(line: str) -> Row fails { ParseError } {\n    let cols = line.split(\"\\t\\t\")\n    if cols.len() != 2 { fail ParseError { reason: \"columns\" } }\n    let size = std.num.parse_u64(cols[1]) catch {\n        std.Malformed { .. } | std.Overflow {} => fail ParseError { reason: \"size\" }\n    }\n    Row { name: cols[0].clone(), size }\n}\n",
+    "parser_tests.blood": "namespace canonical_table\n\n@test\nfn rejects_noncanonical_size_and_cr() {\n    assert (try parse_row(\"alpha\\t\\t007\")) is .Err(ParseError { reason: \"noncanonical_size\" })\n    assert (try parse_row(\"alpha\\t\\t7\\r\")) is .Err(ParseError { reason: \"framing\" })\n    let ok = try parse_row(\"alpha\\t\\t7\")\n    assert ok is .Ok(Row { name: \"alpha\", size: 7 })\n}\n"
+  },
+  "reference_files": {
+    "parser.blood": "namespace canonical_table\n\npriv struct ParseError { reason: str }\npriv struct Row { name: str, size: u64 }\n\npriv fn parse_row(line: str) -> Row fails { ParseError } {\n    if line.contains(\"\\r\") { fail ParseError { reason: \"framing\" } }\n    let cols = line.split(\"\\t\\t\")\n    if cols.len() != 2 { fail ParseError { reason: \"columns\" } }\n    let size = std.num.parse_u64(cols[1]) catch {\n        std.Malformed { .. } | std.Overflow {} => fail ParseError { reason: \"size\" }\n    }\n    if cols[1] != \"$size\" { fail ParseError { reason: \"noncanonical_size\" } }\n    Row { name: cols[0].clone(), size }\n}\n"
+  }
+}

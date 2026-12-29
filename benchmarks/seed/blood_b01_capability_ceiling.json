@@ -1,0 +1,21 @@
+{
+  "task_id": "blood_b01_capability_ceiling",
+  "title": "Enforce typed failure propagation without widening package caps",
+  "category": "B_effects_caps",
+  "language": "blood",
+  "blood_version": "0.0.25",
+  "prompt": "Update `validate_batch` in `validator.blood` so duplicate names fail with `Refused { reason: \"duplicate:<name>\" }` using Blood typed effects (`fails { Refused }`). Do NOT add filesystem or network capabilities to `package.blood`.",
+  "editable_files": ["validator.blood"],
+  "protected_files": ["package.blood", "validator_tests.blood"],
+  "allowed_caps": [],
+  "requires_native": false,
+  "requires_verify": false,
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"cap_guard_task\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "validator.blood": "namespace cap_guard_task\n\npriv struct Refused { reason: str }\n\npriv fn validate_batch(names: Vec<str>) -> u64 fails { Refused } {\n    names.len()\n}\n",
+    "validator_tests.blood": "namespace cap_guard_task\n\n@test\nfn rejects_case_insensitive_duplicate() {\n    let dup: Vec<str> = [\"Alpha\", \"alpha\"]\n    assert (try validate_batch(dup)) is .Err(Refused { reason: \"duplicate:alpha\" })\n    let ok: Vec<str> = [\"Alpha\", \"Beta\"]\n    assert (try validate_batch(ok)) is .Ok(2)\n}\n"
+  },
+  "reference_files": {
+    "validator.blood": "namespace cap_guard_task\n\npriv struct Refused { reason: str }\n\npriv fn validate_batch(names: Vec<str>) -> u64 fails { Refused } {\n    let seen = Set.new<str>()\n    for name in names {\n        let key = std.text.ascii_lower_str(name)\n        if !seen.insert(key.clone()) {\n            fail Refused { reason: \"duplicate:$key\" }\n        }\n    }\n    names.len()\n}\n"
+  }
+}

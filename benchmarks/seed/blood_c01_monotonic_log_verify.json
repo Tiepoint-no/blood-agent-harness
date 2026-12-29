@@ -1,0 +1,21 @@
+{
+  "task_id": "blood_c01_monotonic_log_verify",
+  "title": "Preserve append-only revision monotonicity under finite-state check",
+  "category": "C_state_verify",
+  "language": "blood",
+  "blood_version": "0.0.25",
+  "prompt": "Fix `apply_rollback` in `log_state.blood` so restoring an earlier revision appends a new monotonic revision (`next_rev = state.rev + 1`) instead of decrementing or deleting prior history entries. All state-machine invariants must hold.",
+  "editable_files": ["log_state.blood"],
+  "protected_files": ["package.blood", "log_state_tests.blood"],
+  "allowed_caps": [],
+  "requires_native": false,
+  "requires_verify": true,
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"monotonic_log\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "log_state.blood": "namespace monotonic_log\n\npriv struct Refused { reason: str }\npriv struct LogState { rev: u64, entries: u64 }\n\npriv fn apply_rollback(state: LogState, target_rev: u64) -> LogState fails { Refused } {\n    if target_rev >= state.rev { fail Refused { reason: \"invalid_target\" } }\n    LogState { rev: target_rev, entries: target_rev + 1 }\n}\n",
+    "log_state_tests.blood": "namespace monotonic_log\n\n@test\nfn rollback_appends_monotonic_revision() {\n    let s0 = LogState { rev: 3, entries: 4 }\n    let s1 = try apply_rollback(s0, 1)\n    assert s1 is .Ok(LogState { rev: 4, entries: 5 })\n    assert (try apply_rollback(s0, 3)) is .Err(Refused { reason: \"invalid_target\" })\n}\n"
+  },
+  "reference_files": {
+    "log_state.blood": "namespace monotonic_log\n\npriv struct Refused { reason: str }\npriv struct LogState { rev: u64, entries: u64 }\n\npriv fn apply_rollback(state: LogState, target_rev: u64) -> LogState fails { Refused } {\n    if target_rev >= state.rev { fail Refused { reason: \"invalid_target\" } }\n    LogState { rev: state.rev + 1, entries: state.entries + 1 }\n}\n"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "task_id": "blood_d01_parity_digest_closure",
+  "title": "Compute order-independent UTF-8 byte-length digest closure",
+  "category": "D_cross_language_parity",
+  "language": "blood",
+  "blood_version": "0.0.25",
+  "prompt": "Fix `closure_digest` in `closure.blood` so it checks every expected entry against candidate entries regardless of candidate row order, fails on `size_mismatch:<path>` or `digest_mismatch:<path>`, and computes the SHA-256 hex digest of `<byte_len>:<path>:<size>:<digest>\\n` in expected order.",
+  "editable_files": ["closure.blood"],
+  "protected_files": ["package.blood", "closure_tests.blood"],
+  "allowed_caps": [],
+  "requires_native": false,
+  "requires_verify": false,
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"closure_parity\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "closure.blood": "namespace closure_parity\n\npriv struct Refused { reason: str }\npriv struct Item { path: str, size: u64, digest: str }\n\npriv fn sha_hex(text: str) -> str {\n    std.enc.hex_str(std.crypto.sha256(text))\n}\n\npriv fn closure_digest(expected: Vec<Item>, actual: Vec<Item>) -> str fails { Refused } {\n    if expected.len() != actual.len() { fail Refused { reason: \"count\" } }\n    sha_hex(\"\")\n}\n",
+    "closure_tests.blood": "namespace closure_parity\n\n@test\nfn order_independent_and_detects_drift() {\n    let a = Item { path: \"a.txt\", size: 1, digest: sha_hex(\"x\") }\n    let b = Item { path: \"b.txt\", size: 2, digest: sha_hex(\"yy\") }\n    let ok1 = try closure_digest([a.clone(), b.clone()], [b.clone(), a.clone()])\n    let ok2 = try closure_digest([a.clone(), b.clone()], [a.clone(), b.clone()])\n    assert ok1 == ok2\n    let bad = Item { digest: sha_hex(\"z\"), ..a.clone() }\n    assert (try closure_digest([a.clone()], [bad])) is .Err(Refused { reason: \"digest_mismatch:a.txt\" })\n}\n"
+  },
+  "reference_files": {
+    "closure.blood": "namespace closure_parity\n\npriv struct Refused { reason: str }\npriv struct Item { path: str, size: u64, digest: str }\n\npriv fn sha_hex(text: str) -> str {\n    std.enc.hex_str(std.crypto.sha256(text))\n}\n\npriv fn closure_digest(expected: Vec<Item>, actual: Vec<Item>) -> str fails { Refused } {\n    if expected.len() != actual.len() { fail Refused { reason: \"count\" } }\n    let closure = \"\"\n    for exp in expected {\n        let found = false\n        for cand in actual {\n            if cand.path != exp.path { continue }\n            if found { fail Refused { reason: \"duplicate:${exp.path}\" } }\n            found = true\n            if cand.size != exp.size { fail Refused { reason: \"size_mismatch:${exp.path}\" } }\n            if cand.digest != exp.digest { fail Refused { reason: \"digest_mismatch:${exp.path}\" } }\n        }\n        if !found { fail Refused { reason: \"missing:${exp.path}\" } }\n        closure.push(\"${exp.path.len()}:${exp.path}:${exp.size}:${exp.digest}\\n\")\n    }\n    sha_hex(closure)\n}\n"
+  }
+}

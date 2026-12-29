@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from blood_agent_harness.capabilities import (
+    check_capability_ceiling,
+    parse_package_blood,
+)
+from blood_agent_harness.diagnostics import compress_diagnostics, parse_diagnostics
+
+SAMPLE_PKG = """\
+Package {
+    name: "bundle_check"
+    version: "0.1.0"
+    toolchain: "0.0.25"
+    caps: [.Env, .Fs, .Stdio]
+    entry: "bundle_check.main"
+}
+"""
+
+
+def test_parse_package_blood_extracts_fields_and_caps() -> None:
+    manifest = parse_package_blood(SAMPLE_PKG)
+    assert manifest.name == "bundle_check"
+    assert manifest.version == "0.1.0"
+    assert manifest.toolchain == "0.0.25"
+    assert manifest.caps == (".Env", ".Fs", ".Stdio")
+    assert manifest.entry == "bundle_check.main"
+
+
+def test_capability_guard_rejects_widening_and_toolchain_tamper() -> None:
+    widened = SAMPLE_PKG.replace("[.Env, .Fs, .Stdio]", "[.Env, .Fs, .Stdio, .Net]")
+    diff = check_capability_ceiling(SAMPLE_PKG, widened, allowed_caps=[".Env", ".Fs", ".Stdio"])
+    assert not diff.passed
+    assert diff.violated_caps == (".Net",)
+    assert diff.added_caps == (".Net",)
+    assert "disallowed capabilities" in diff.reason
+
+    narrowed = SAMPLE_PKG.replace("[.Env, .Fs, .Stdio]", "[.Stdio]")
+    diff_ok = check_capability_ceiling(SAMPLE_PKG, narrowed, allowed_caps=["Env", "Fs", "Stdio"])
+    assert diff_ok.passed
+    assert diff_ok.removed_caps == (".Env", ".Fs")
+
+    bumped = SAMPLE_PKG.replace('"0.0.25"', '"0.0.26"')
+    diff_tc = check_capability_ceiling(SAMPLE_PKG, bumped)
+    assert not diff_tc.passed
+    assert diff_tc.toolchain_changed is True
+
+
+def test_parse_package_blood_rejects_missing_required_fields() -> None:
+    with pytest.raises(ValueError, match="missing required field"):
+        parse_package_blood('Package { name: "x" }')
+
+
+def test_parse_diagnostics_handles_json_and_text_with_hints(tmp_path: Path) -> None:
+    src = tmp_path / "demo.blood"
+    src.write_text(
+        "namespace demo\nfn bad(x: &mut Vec<str>) {\n    let y = Some(x)\n}\n",
+        encoding="utf-8",
+    )
+
+    json_payload = json.dumps(
+        {
+            "diagnostics": [
+                {
+                    "file": "demo.blood",
+                    "line": 2,
+                    "column": 11,
+                    "severity": "error",
+                    "code": "E101",
+                    "message": "unexpected token `&mut`",
+                }
+            ]
+        }
+    )
+    diags_json = parse_diagnostics(json_payload, "", workspace=tmp_path)
+    assert len(diags_json) == 1
+    assert diags_json[0].code == "E101"
+    assert "call-site `mut name`" in diags_json[0].hint
+
+    text_stderr = "demo.blood:3:13: error[E202]: unresolved identifier `Some`\n"
+    diags_text = parse_diagnostics("", text_stderr, workspace=tmp_path)
+    assert len(diags_text) == 1
+    assert diags_text[0].line == 3
+    assert "leading dot" in diags_text[0].hint
+
+    compressed = compress_diagnostics(diags_text, workspace=tmp_path, context_radius=1)
+    assert "demo.blood:3:13" in compressed
+    assert ">    3 |     let y = Some(x)" in compressed

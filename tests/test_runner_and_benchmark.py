@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from blood_agent_harness.benchmark import load_tasks, summarize_attempts, verify_task_integrity
+from blood_agent_harness.cli import main as cli_main
+from blood_agent_harness.models import CliCapabilities
+from blood_agent_harness.pack import build_pack
+from blood_agent_harness.runner import BloodVerificationRunner, RepairLoop
+
+
+def _make_pack(tmp_path: Path):
+    caps = CliCapabilities(
+        version_line="blood 0.0.25",
+        semver="0.0.25",
+        has_check=True,
+        has_lint=True,
+        has_lint_json=False,
+        has_vm_test=True,
+        has_native_test=True,
+        has_verify=True,
+        has_rewrite=False,
+        supports_frozen=True,
+    )
+    return build_pack(
+        out_dir=tmp_path / "pack-0.0.25",
+        blood_version="0.0.25",
+        capabilities=caps,
+        upstream_skill_md="Run check and vm test.",
+        pitfalls_md="Never use `&mut` or bare `Some()`.",
+    )
+
+
+def _fake_blood_verifier_runner(
+    cmd: list[str], cwd: Path | None, env: dict[str, str], timeout_s: float
+):
+    assert cwd is not None
+    # Inspect editable files in cwd to simulate real compiler + VM test behavior
+    sources = {p.name: p.read_text(encoding="utf-8") for p in cwd.glob("*.blood")}
+    joined = "\n".join(sources.values())
+    if "check" in cmd:
+        if "&mut" in joined:
+            return 1, "", "parser.blood:6:12: error[E100]: unexpected `&mut` in parameter"
+        return 0, "check ok\n", ""
+    if "lint" in cmd:
+        return 0, "lint ok\n", ""
+    if "test" in cmd or "verify" in cmd:
+        if "parser.blood" in sources:
+            if (
+                "noncanonical_size" in sources["parser.blood"]
+                and 'line.contains("\\r")' in sources["parser.blood"]
+            ):
+                return 0, "1 test passed\n", ""
+            return 1, "", "parser_tests.blood:5:5: error: assertion failed on noncanonical_size"
+        if "validator.blood" in sources:
+            if "Set.new<str>()" in sources["validator.blood"]:
+                return 0, "1 test passed\n", ""
+            return 1, "", "validator_tests.blood:6:5: error: duplicate not rejected"
+        if "log_state.blood" in sources:
+            if "state.rev + 1" in sources["log_state.blood"]:
+                return 0, "1 test passed\n", ""
+            return 1, "", "log_state_tests.blood:6:5: error: revision decremented"
+        if "closure.blood" in sources:
+            if "size_mismatch" in sources["closure.blood"]:
+                return 0, "1 test passed\n", ""
+            return 1, "", "closure_tests.blood:7:5: error: closure mismatch"
+    return 0, "", ""
+
+
+class _ScriptedModelClient:
+    def __init__(self, responses: list[str]) -> None:
+        self.model_name = "fake-local-coder"
+        self._responses = list(responses)
+        self.seen_messages: list[list[dict[str, str]]] = []
+
+    def complete(self, messages: list[dict[str, str]]) -> str:
+        self.seen_messages.append([dict(m) for m in messages])
+        return self._responses.pop(0)
+
+
+def test_seed_tasks_pass_r3_integrity_gate(tmp_path: Path) -> None:
+    pack = _make_pack(tmp_path)
+    seed_dir = Path(__file__).resolve().parents[1] / "benchmarks" / "seed"
+    tasks = load_tasks(seed_dir)
+    assert len(tasks) == 4
+    verifier = BloodVerificationRunner(pack, runner=_fake_blood_verifier_runner)
+    for task in tasks:
+        res = verify_task_integrity(task, verifier)
+        assert res.valid, f"R3 integrity failed for {task.task_id}: {res}"
+        assert res.baseline_failed is True
+        assert res.reference_passed is True
+
+
+def test_repair_loop_recovers_from_syntax_and_tracks_4_buckets(tmp_path: Path) -> None:
+    pack = _make_pack(tmp_path)
+    seed_dir = Path(__file__).resolve().parents[1] / "benchmarks" / "seed"
+    task = [t for t in load_tasks(seed_dir) if t.task_id == "blood_a01_canonical_table"][0]
+    verifier = BloodVerificationRunner(pack, runner=_fake_blood_verifier_runner)
+
+    turn1_bad_format = "Here is an explanation with no file fence."
+    turn2_rust_transfer = (
+        "```blood file=parser.blood\n"
+        "namespace canonical_table\n"
+        "priv fn broken(x: &mut str) {}\n"
+        "```\n"
+    )
+    turn3_passing = f"```blood file=parser.blood\n{task.reference_files['parser.blood']}\n```\n"
+    client = _ScriptedModelClient([turn1_bad_format, turn2_rust_transfer, turn3_passing])
+    loop = RepairLoop(
+        pack=pack, verifier=verifier, client=client, skill_tier="compact", max_turns=4
+    )
+
+    outcome = loop.run_task(task, tmp_path / "work")
+    assert outcome.passed is True
+    assert outcome.turns_used == 3
+    assert [a.failure_bucket for a in outcome.attempts] == [
+        "format_or_protocol",
+        "compiler_or_effect_or_cap",
+        "none",
+    ]
+    # System prompt prefix stays identical across all turns for vLLM APC cache hits
+    sys_prompts = {msgs[0]["content"] for msgs in client.seen_messages}
+    assert len(sys_prompts) == 1
+    # Turn 3 prompt received the compressed negative-transfer hint from turn 2
+    assert "call-site `mut name`" in client.seen_messages[2][-1]["content"]
+
+    summary = summarize_attempts(outcome.attempts)
+    assert summary.total_tasks == 1
+    assert summary.pass_at_1 == 0
+    assert summary.pass_at_k == 1
+    assert summary.mean_turns_on_pass == 3.0
+
+
+def test_verifier_blocks_protected_file_tamper_and_cap_widening(tmp_path: Path) -> None:
+    pack = _make_pack(tmp_path)
+    verifier = BloodVerificationRunner(pack, runner=_fake_blood_verifier_runner)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    base_pkg = 'Package {\n name: "t"\n version: "0.1.0"\n toolchain: "0.0.25"\n caps: []\n}\n'
+    (ws / "package.blood").write_text(base_pkg, encoding="utf-8")
+    (ws / "tests.blood").write_text("assert false\n", encoding="utf-8")
+
+    # Protected file tamper check
+    from blood_agent_harness.runner import snapshot_file_hashes
+
+    hashes = snapshot_file_hashes(ws, ("tests.blood",))
+    (ws / "tests.blood").write_text("assert true\n", encoding="utf-8")
+    tamper_report = verifier.verify_workspace(
+        ws, baseline_package_text=base_pkg, protected_hashes=hashes
+    )
+    assert not tamper_report.passed
+    assert tamper_report.failure_bucket == "format_or_protocol"
+    assert tamper_report.tampered_files == ("tests.blood",)
+
+    # Restore protected file, then attempt disallowed capability widening
+    (ws / "tests.blood").write_text("assert false\n", encoding="utf-8")
+    (ws / "package.blood").write_text(
+        base_pkg.replace("caps: []", "caps: [.Net]"), encoding="utf-8"
+    )
+    cap_report = verifier.verify_workspace(
+        ws,
+        baseline_package_text=base_pkg,
+        allowed_caps=(),
+        protected_hashes=hashes,
+    )
+    assert not cap_report.passed
+    assert cap_report.failure_bucket == "compiler_or_effect_or_cap"
+    assert cap_report.failed_stage == "capability_guard"
+
+
+def test_cli_pack_build_and_upgrade(tmp_path: Path, capsys) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    src_25 = repo_root / "pack_sources" / "0.0.25"
+    out_25 = tmp_path / "packs" / "blood-0.0.25"
+    out_26 = tmp_path / "packs" / "blood-0.0.26"
+
+    rc = cli_main(
+        [
+            "pack-build",
+            "--version",
+            "0.0.25",
+            "--upstream-skill",
+            str(src_25 / "upstream_skill.md"),
+            "--pitfalls",
+            str(src_25 / "pitfalls.md"),
+            "--exemplars",
+            str(src_25 / "exemplars.md"),
+            "--stdlib-index",
+            str(src_25 / "stdlib_index.json"),
+            "--out",
+            str(out_25),
+        ]
+    )
+    assert rc == 0
+    manifest_25 = json.loads(capsys.readouterr().out)
+    assert manifest_25["blood_version"] == "0.0.25"
+
+    rc2 = cli_main(
+        [
+            "pack-build",
+            "--version",
+            "0.0.26",
+            "--upstream-skill",
+            str(src_25 / "upstream_skill.md"),
+            "--pitfalls",
+            str(src_25 / "pitfalls.md"),
+            "--exemplars",
+            str(src_25 / "exemplars.md"),
+            "--stdlib-index",
+            str(src_25 / "stdlib_index.json"),
+            "--lint-json",
+            "--has-verify",
+            "--has-rewrite",
+            "--out",
+            str(out_26),
+        ]
+    )
+    assert rc2 == 0
+    capsys.readouterr()
+
+    rc3 = cli_main(["pack-upgrade", "--from-pack", str(out_25), "--to-pack", str(out_26)])
+    assert rc3 == 0
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["from_version"] == "0.0.25"
+    assert diff["to_version"] == "0.0.26"
+    assert "has_lint_json" in diff["added_flags"]
