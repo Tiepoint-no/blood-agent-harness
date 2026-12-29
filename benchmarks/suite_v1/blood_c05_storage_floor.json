@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"task_c05_storage_floor\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "state.blood": "namespace task_c05_storage_floor\n\npriv struct Refused { reason: str }\n\npriv fn admit_storage(free_bytes: u64, needed: u64, floor_bytes: u64) -> u64 fails { Refused } {\n    free_bytes - needed\n}\n",
+    "state_tests.blood": "namespace task_c05_storage_floor\n\ntest \"checks_c05_storage_floor\" {\n    assert (try admit_storage(100, 30, 80)) is .Err(Refused { reason: \"reserve_floor\" })\n    assert (try admit_storage(100, 20, 80)) is .Ok(80)\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "C_state_verify",
+  "editable_files": [
+    "state.blood"
+  ],
+  "language": "blood",
+  "prompt": "Fail if `free_bytes < floor_bytes` or `free_bytes - needed < floor_bytes`.",
+  "protected_files": [
+    "package.blood",
+    "state_tests.blood"
+  ],
+  "reference_files": {
+    "state.blood": "namespace task_c05_storage_floor\n\npriv struct Refused { reason: str }\n\npriv fn admit_storage(free_bytes: u64, needed: u64, floor_bytes: u64) -> u64 fails { Refused } {\n    if free_bytes < floor_bytes || needed > free_bytes - floor_bytes { fail Refused { reason: \"reserve_floor\" } }\n    free_bytes - needed\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_c05_storage_floor",
+  "title": "Protect minimum storage reserve floor"
+}

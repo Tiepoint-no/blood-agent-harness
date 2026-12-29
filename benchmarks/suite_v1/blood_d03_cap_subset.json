@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"parity_d03_cap_subset\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solution.blood": "namespace parity_d03\npriv struct Refused { reason: str }\npriv fn verify_caps(allowed: Vec<str>, requested: Vec<str>) -> bool fails { Refused } {\n    true\n}\n",
+    "solution_tests.blood": "namespace parity_d03\ntest \"checks_d03\" {\n    assert (try verify_caps([\".Fs\"], [\".Net\"])) is .Err(Refused { reason: \"denied\" })\n    assert (try verify_caps([\".Fs\"], [\".Fs\"])) is .Ok(true)\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "Reject any requested capability that is not explicitly listed in `allowed`.",
+  "protected_files": [
+    "package.blood",
+    "solution_tests.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace parity_d03\npriv struct Refused { reason: str }\npriv fn verify_caps(allowed: Vec<str>, requested: Vec<str>) -> bool fails { Refused } {\n    let s = Set.new<str>()\n    for a in allowed { s.insert(a.clone()) }\n    for r in requested { if !s.contains(r) { fail Refused { reason: \"denied\" } } }\n    true\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_d03_cap_subset",
+  "title": "[Blood] Capability allowlist verification"
+}

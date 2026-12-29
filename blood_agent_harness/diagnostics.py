@@ -1,4 +1,4 @@
-"""Structured diagnostic parsing and token-budgeted repair compression."""
+"""Structured diagnostic parsing, telemetry stripping, and repair compression."""
 
 from __future__ import annotations
 
@@ -17,6 +17,14 @@ DEFAULT_DIAGNOSTICS_MAP: tuple[dict[str, str], ...] = (
         "hint": "Blood passes mutable arguments as call-site `mut name`, not `&mut name`.",
     },
     {
+        "pattern": r"\blet\s+mut\b",
+        "code": "BLOOD_SYNTAX_LET_MUT",
+        "hint": (
+            "Remove `mut` after `let`: Blood local bindings are mutable by default "
+            "(`let i: u64 = 0; i += 1`)."
+        ),
+    },
+    {
         "pattern": r"\b(?:Some|None|Ok|Err)\s*\(|\bNone\b",
         "code": "BLOOD_SYNTAX_ENUM_DOT",
         "hint": (
@@ -32,11 +40,11 @@ DEFAULT_DIAGNOSTICS_MAP: tuple[dict[str, str], ...] = (
         ),
     },
     {
-        "pattern": r"needs\s*\{|missing capability|effect|undeclared.*needs",
+        "pattern": r"needs\s*\{|missing capability|effect|undeclared.*needs|service_wiring",
         "code": "BLOOD_EFFECT_NEEDS",
         "hint": (
-            "Declare required ambient effects in the function signature "
-            "(`needs { std.sys.Fs }`) without widening package.blood caps."
+            "Declare required ambient effects after `-> ReturnType` (`needs { std.sys.Fs }`) "
+            "without widening package.blood caps."
         ),
     },
     {
@@ -48,13 +56,55 @@ DEFAULT_DIAGNOSTICS_MAP: tuple[dict[str, str], ...] = (
         ),
     },
     {
-        "pattern": r"\bmatch\b|\buse\s+std::",
+        "pattern": r"\bVec\.new\s*<|\[0\s*;",
+        "code": "BLOOD_SYNTAX_VEC",
+        "hint": (
+            "Construct vectors with `[]` (annotated `let v: Vec<T> = []`) or "
+            "`Vec.filled(n, 0)`, not `Vec.new<T>()` or `[0; n]`."
+        ),
+    },
+    {
+        "pattern": r"(?:[=(,{]\s*)\|\s*[A-Za-z_][A-Za-z0-9_]*\s*\|",
+        "code": "BLOOD_SYNTAX_CLOSURE",
+        "hint": "Blood closures use brace arrow syntax `{ x => x.ok }`, not Rust `|x| x.ok`.",
+    },
+    {
+        "pattern": r"\bas\s+(?:u8|u16|u32|u64|i8|i16|i32|i64|f32|f64|usize)\b",
+        "code": "BLOOD_SYNTAX_CAST",
+        "hint": "Use explicit conversion methods like `x.to_u64()` instead of Rust `as` casts.",
+    },
+    {
+        "pattern": r"\bmatch\b|\buse\s+std::|\bu64::MAX\b",
         "code": "BLOOD_SYNTAX_RUST_TRANSFER",
         "hint": (
-            "Blood uses `namespace`, dotted `std.*` paths (no `use std::`), "
+            "Blood uses `namespace`, dotted `std.*` paths (`std.u64.MAX`, no `use std::`), "
             "and `is` / `catch` pattern matching."
         ),
     },
+    {
+        "pattern": r"const.*pattern|binds.*local|7118",
+        "code": "BLOOD_V026_CONST_PATTERN",
+        "hint": (
+            "In Blood 0.0.26+, `{ CONST }` in patterns binds a local variable; "
+            "write `{ CONST: CONST }` to match a constant or unit variant."
+        ),
+    },
+    {
+        "pattern": r"std\.tape|Deterministic|engine.*vm|requires vm|MemFs|host effect",
+        "code": "BLOOD_ENGINE_MISMATCH",
+        "hint": (
+            "Seeded `std.tape` and `Deterministic` tests require `--engine vm`; "
+            "host-effect tests (`Fs`, `Stdio`, `MemFs`) require `--engine native`."
+        ),
+    },
+)
+
+_TELEMETRY_KEYS: frozenset[str] = frozenset({"work", "causes", "answers", "head", "roots"})
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_INFRA_ERR_RE = re.compile(
+    r"executable not found|blood_not_found|could not start clang|lld-link|"
+    r"command timed out|no such file or directory: ['\"]?blood",
+    re.IGNORECASE,
 )
 
 _TEXT_DIAG_RE = re.compile(
@@ -62,6 +112,19 @@ _TEXT_DIAG_RE = re.compile(
     r"(?:(?P<sev>error|warning|note)(?:\[(?P<code>[^\]]+)\])?:\s*)?(?P<msg>.+)$",
     re.IGNORECASE,
 )
+
+
+def strip_ansi(text: str) -> str:
+    """Remove ANSI escape sequences from CLI output."""
+    return _ANSI_RE.sub("", text)
+
+
+def is_infrastructure_failure(exit_code: int, stdout: str, stderr: str) -> bool:
+    """Return True when failure comes from host/toolchain setup rather than model code."""
+    if exit_code in (124, 126, 127):
+        return True
+    combined = strip_ansi(f"{stdout}\n{stderr}")
+    return bool(_INFRA_ERR_RE.search(combined))
 
 
 def _safe_int(value: Any, default: int = 0) -> int:
@@ -115,13 +178,17 @@ def _parse_json_diagnostics(
     raw_text: str,
     diagnostics_map: Sequence[Mapping[str, str]],
 ) -> list[Diagnostic] | None:
-    stripped = raw_text.strip()
+    stripped = strip_ansi(raw_text).strip()
     if not stripped or stripped[0] not in "[{":
         return None
     try:
         parsed: Any = json.loads(stripped)
     except json.JSONDecodeError:
         return None
+
+    # Strip noisy Blood compiler telemetry blocks (inspired by blood-preflight)
+    if isinstance(parsed, dict):
+        parsed = {k: v for k, v in parsed.items() if k not in _TELEMETRY_KEYS}
 
     items: list[dict[str, Any]]
     if isinstance(parsed, list):
@@ -142,6 +209,7 @@ def _parse_json_diagnostics(
         return None
 
     results: list[Diagnostic] = []
+    seen_keys: set[tuple[str, int, int, str, str]] = set()
     for entry in items:
         file_name = str(entry.get("file") or entry.get("path") or "<unknown>")
         span = entry.get("span")
@@ -157,9 +225,13 @@ def _parse_json_diagnostics(
         col = _safe_int(col_raw)
         severity = str(entry.get("severity") or entry.get("level") or "error").lower()
         code = str(entry.get("code") or entry.get("id") or "")
-        message = str(entry.get("message") or "").strip()
+        message = strip_ansi(str(entry.get("message") or "")).strip()
         if not message:
             continue
+        dedup_key = (file_name, line, col, code, message)
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
         hint = str(entry.get("hint") or "").strip() or _match_hint(
             message, code, "", diagnostics_map
         )
@@ -191,7 +263,7 @@ def parse_diagnostics(
             return tuple(parsed_json)
 
     found: list[Diagnostic] = []
-    combined = "\n".join(part for part in (stdout, stderr) if part)
+    combined = strip_ansi("\n".join(part for part in (stdout, stderr) if part))
     for raw_line in combined.splitlines():
         line = raw_line.strip()
         match = _TEXT_DIAG_RE.match(line)

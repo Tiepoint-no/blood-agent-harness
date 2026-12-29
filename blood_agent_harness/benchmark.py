@@ -62,9 +62,14 @@ def load_task(task_path: Path) -> BenchmarkTask:
     raw = json.loads(task_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{task_path}: task file must contain a JSON object")
-    for required in ("task_id", "title", "category", "language", "blood_version", "prompt"):
+    for required in ("task_id", "title", "category", "language", "prompt"):
         if not isinstance(raw.get(required), str) or not raw[required].strip():
             raise ValueError(f"{task_path}: missing required string field {required!r}")
+    blood_version = raw.get("blood_version", "")
+    if not isinstance(blood_version, str):
+        raise ValueError(f"{task_path}: 'blood_version' must be a string")
+    if raw["language"] == "blood" and not blood_version.strip():
+        raise ValueError(f"{task_path}: Blood tasks require non-empty 'blood_version'")
     task_id = raw["task_id"].strip()
     if not _SAFE_TASK_ID_RE.match(task_id):
         raise ValueError(f"{task_path}: invalid task_id {task_id!r}")
@@ -83,7 +88,7 @@ def load_task(task_path: Path) -> BenchmarkTask:
         title=raw["title"],
         category=raw["category"],
         language=raw["language"],
-        blood_version=raw["blood_version"],
+        blood_version=blood_version,
         prompt=raw["prompt"],
         editable_files=_require_str_list(raw, "editable_files", task_path),
         protected_files=_require_str_list(raw, "protected_files", task_path),
@@ -95,13 +100,21 @@ def load_task(task_path: Path) -> BenchmarkTask:
     )
 
 
-def load_tasks(tasks_dir: Path) -> tuple[BenchmarkTask, ...]:
-    """Load all *.json benchmark tasks recursively from a directory."""
+def load_tasks(
+    tasks_dir: Path,
+    *,
+    language: str | None = None,
+) -> tuple[BenchmarkTask, ...]:
+    """Load all *.json benchmark tasks recursively, optionally filtered by language."""
     if not tasks_dir.is_dir():
         raise ValueError(f"tasks directory does not exist or is not a directory: {tasks_dir}")
     tasks = [load_task(path) for path in sorted(tasks_dir.rglob("*.json"))]
+    if language and language != "all":
+        tasks = [task for task in tasks if task.language == language]
     if not tasks:
-        raise ValueError(f"no benchmark task JSON files found under: {tasks_dir}")
+        raise ValueError(
+            f"no benchmark task JSON files found under: {tasks_dir} (language={language!r})"
+        )
     seen: set[str] = set()
     for task in tasks:
         if task.task_id in seen:
@@ -142,26 +155,21 @@ def verify_task_integrity(
         protected_hashes = snapshot_file_hashes(root, task.protected_files)
         baseline_pkg = task.baseline_files.get("package.blood")
 
-        base_report = verifier.verify_workspace(
-            root,
-            baseline_package_text=baseline_pkg,
-            allowed_caps=task.allowed_caps,
-            protected_hashes=protected_hashes,
-            run_native=task.requires_native,
-            run_verify=task.requires_verify,
-        )
+        verify_kwargs: dict[str, Any] = {
+            "baseline_package_text": baseline_pkg,
+            "allowed_caps": task.allowed_caps,
+            "protected_hashes": protected_hashes,
+            "run_native": task.requires_native,
+            "run_verify": task.requires_verify,
+        }
+        if hasattr(verifier, "blood_verifier"):
+            verify_kwargs["language"] = task.language
+        base_report = verifier.verify_workspace(root, **verify_kwargs)
 
         merged_ref = dict(task.baseline_files)
         merged_ref.update(task.reference_files)
         _write_files(root, merged_ref)
-        ref_report = verifier.verify_workspace(
-            root,
-            baseline_package_text=baseline_pkg,
-            allowed_caps=task.allowed_caps,
-            protected_hashes=protected_hashes,
-            run_native=task.requires_native,
-            run_verify=task.requires_verify,
-        )
+        ref_report = verifier.verify_workspace(root, **verify_kwargs)
 
     baseline_failed = not base_report.passed
     reference_passed = ref_report.passed

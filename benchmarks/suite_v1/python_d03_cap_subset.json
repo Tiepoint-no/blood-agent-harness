@@ -1,0 +1,24 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "solution.py": "def verify_caps(allowed: list[str], requested: list[str]) -> bool:\n    return True\n",
+    "test_solution.py": "import pytest\nfrom solution import verify_caps\ndef test_d03():\n    assert verify_caps([\".Fs\"], [\".Fs\"]) is True\n    with pytest.raises(ValueError):\n        verify_caps([\".Fs\"], [\".Net\"])\n"
+  },
+  "blood_version": "",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "solution.py"
+  ],
+  "language": "python",
+  "prompt": "Reject any requested capability that is not explicitly listed in `allowed`.",
+  "protected_files": [
+    "test_solution.py"
+  ],
+  "reference_files": {
+    "solution.py": "def verify_caps(allowed: list[str], requested: list[str]) -> bool:\n    allow_set = set(allowed)\n    for r in requested:\n        if r not in allow_set: raise ValueError(\"denied\")\n    return True\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "python_d03_cap_subset",
+  "title": "[Python] Capability allowlist verification"
+}

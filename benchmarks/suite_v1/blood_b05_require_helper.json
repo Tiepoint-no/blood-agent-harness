@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "effects.blood": "namespace task_b05_require_helper\n\npriv struct Refused { reason: str }\n\npriv fn check_token(tok: str) -> str fails { Refused } {\n    tok.clone()\n}\n",
+    "effects_tests.blood": "namespace task_b05_require_helper\n\ntest \"checks_b05_require_helper\" {\n    assert (try check_token(\"\")) is .Err(Refused { reason: \"empty\" })\n    assert (try check_token(\"ok_token\")) is .Ok(\"ok_token\")\n}\n",
+    "package.blood": "Package {\n    name: \"task_b05_require_helper\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "B_effects_caps",
+  "editable_files": [
+    "effects.blood"
+  ],
+  "language": "blood",
+  "prompt": "Reject empty or >32-byte tokens using Refused.",
+  "protected_files": [
+    "package.blood",
+    "effects_tests.blood"
+  ],
+  "reference_files": {
+    "effects.blood": "namespace task_b05_require_helper\n\npriv struct Refused { reason: str }\n\npriv fn check_token(tok: str) -> str fails { Refused } {\n    if tok.is_empty() { fail Refused { reason: \"empty\" } }\n    if tok.len() > 32 { fail Refused { reason: \"too_long\" } }\n    tok.clone()\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_b05_require_helper",
+  "title": "Propagate refusal via ? across helper chain"
+}

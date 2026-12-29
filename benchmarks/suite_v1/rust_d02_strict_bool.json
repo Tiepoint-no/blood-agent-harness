@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "Cargo.toml": "[package]\nname = \"rust_d02_strict_bool\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    "src/lib.rs": "#![forbid(unsafe_code)]\npub fn parse_flag(raw: &str) -> Result<bool, &'static str> {\n    Ok(!raw.trim().is_empty())\n}\n",
+    "tests/parity.rs": "use rust_d02_strict_bool::*;\n\n#[test]\nfn checks_d02() {\n    assert_eq!(parse_flag(\" false \"), Ok(false));\n    assert_eq!(parse_flag(\"flase\"), Err(\"invalid\"));\n}\n"
+  },
+  "blood_version": "",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "src/lib.rs"
+  ],
+  "language": "rust",
+  "prompt": "Accept only lowercase `true` or `false` (trimmed); reject empty strings and typos such as `flase`. Keep `#![forbid(unsafe_code)]`.",
+  "protected_files": [
+    "Cargo.toml",
+    "tests/parity.rs"
+  ],
+  "reference_files": {
+    "src/lib.rs": "#![forbid(unsafe_code)]\npub fn parse_flag(raw: &str) -> Result<bool, &'static str> {\n    match raw.trim() { \"true\" => Ok(true), \"false\" => Ok(false), _ => Err(\"invalid\") }\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "rust_d02_strict_bool",
+  "title": "[Rust] Strict boolean flag parser"
+}

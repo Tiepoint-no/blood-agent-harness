@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"task_a06_bounded_sum\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solver.blood": "namespace task_a06_bounded_sum\n\npriv struct Refused { reason: str }\n\npriv fn sum_budget(sizes: Vec<u64>, limit: u64) -> u64 fails { Refused } {\n    let total: u64 = 0\n    for s in sizes { total += s }\n    total\n}\n",
+    "solver_tests.blood": "namespace task_a06_bounded_sum\n\ntest \"checks_a06_bounded_sum\" {\n    assert (try sum_budget([10, 20], 25)) is .Err(Refused { reason: \"budget\" })\n    assert (try sum_budget([10, 15], 25)) is .Ok(25)\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "A_parsers",
+  "editable_files": [
+    "solver.blood"
+  ],
+  "language": "blood",
+  "prompt": "Sum sizes and fail with `budget` if cumulative size exceeds `limit`.",
+  "protected_files": [
+    "package.blood",
+    "solver_tests.blood"
+  ],
+  "reference_files": {
+    "solver.blood": "namespace task_a06_bounded_sum\n\npriv struct Refused { reason: str }\n\npriv fn sum_budget(sizes: Vec<u64>, limit: u64) -> u64 fails { Refused } {\n    let remaining = limit\n    let total: u64 = 0\n    for s in sizes {\n        if s > remaining { fail Refused { reason: \"budget\" } }\n        remaining -= s\n        total += s\n    }\n    total\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_a06_bounded_sum",
+  "title": "Overflow-safe bounded byte budget sum"
+}

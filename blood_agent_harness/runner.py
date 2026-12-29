@@ -5,16 +5,18 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import tempfile
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from .capabilities import check_capability_ceiling
-from .diagnostics import compress_diagnostics, parse_diagnostics
+from .diagnostics import compress_diagnostics, is_infrastructure_failure, parse_diagnostics
+from .lookup import CompilerLookupTool as CompilerLookupTool
 from .models import (
     AttemptResult,
     BenchmarkTask,
@@ -25,7 +27,12 @@ from .models import (
     VerificationReport,
     VerificationStageResult,
 )
-from .pack import CommandRunner, default_command_runner, offline_blood_env, sha256_file
+from .pack import (
+    CommandRunner,
+    default_command_runner,
+    offline_blood_env,
+    sha256_file,
+)
 
 _FILE_BLOCK_RE = re.compile(
     r"```(?:blood|text|json|rust|python)?\s*file=([^\s`]+)\s*\n(.*?)```",
@@ -138,18 +145,24 @@ class BloodVerificationRunner:
         pack: ToolchainPack,
         *,
         blood_bin: str = "blood",
+        preflight_bin: str = "",
+        scanner_bin: str = "",
         stage_timeout_s: float = 30.0,
         runner: CommandRunner = default_command_runner,
     ) -> None:
         self.pack = pack
         self.blood_bin = blood_bin
+        self.preflight_bin = preflight_bin
+        self.scanner_bin = scanner_bin
         self.stage_timeout_s = stage_timeout_s
         self._runner = runner
 
-    def _base_cmd(self) -> list[str]:
+    def _base_cmd(self, *, json_output: bool = False) -> list[str]:
         cmd = [self.blood_bin]
         if self.pack.capabilities.supports_frozen:
             cmd.append("--frozen")
+        if json_output and self.pack.capabilities.has_json_global:
+            cmd.append("--json")
         return cmd
 
     def _run_stage(
@@ -163,6 +176,7 @@ class BloodVerificationRunner:
         rc, out, err = self._runner(cmd, workspace, env, self.stage_timeout_s)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         timed_out = rc == 124
+        infra_failure = timed_out or (rc != 0 and is_infrastructure_failure(rc, out, err))
         diags: tuple[Diagnostic, ...] = ()
         if rc != 0:
             diags = parse_diagnostics(
@@ -182,6 +196,7 @@ class BloodVerificationRunner:
             duration_ms=elapsed_ms,
             diagnostics=diags,
             stderr_excerpt=excerpt,
+            is_infra_failure=infra_failure,
         )
 
     def _check_package_manifest(
@@ -402,33 +417,48 @@ class BloodVerificationRunner:
                 diagnostics=(diag,),
             )
 
-        env = offline_blood_env(workspace / ".blood-cache")
         stage_plan: list[tuple[str, list[str], str]] = []
+        if self.preflight_bin:
+            stage_plan.append(
+                (
+                    "preflight",
+                    [self.preflight_bin, "audit-package", "."],
+                    "compiler_or_effect_or_cap",
+                )
+            )
         if caps.has_check:
-            stage_plan.append(("check", [*self._base_cmd(), "check"], "compiler_or_effect_or_cap"))
+            check_cmd = [*self._base_cmd(json_output=True), "check"]
+            if caps.has_all_errors:
+                check_cmd.insert(1, "--all-errors")
+            stage_plan.append(("check", check_cmd, "compiler_or_effect_or_cap"))
         if caps.has_lint:
-            lint_cmd = [*self._base_cmd(), "lint"]
-            if caps.has_lint_json:
-                lint_cmd.append("--json")
+            if caps.has_json_global:
+                lint_cmd = [*self._base_cmd(json_output=True), "lint"]
+            elif caps.has_lint_json:
+                lint_cmd = [*self._base_cmd(json_output=False), "lint", "--json"]
+            else:
+                lint_cmd = [*self._base_cmd(json_output=False), "lint"]
             stage_plan.append(("lint", lint_cmd, "compiler_or_effect_or_cap"))
         if caps.has_vm_test:
-            stage_plan.append(
-                (
-                    "vm_test",
-                    [*self._base_cmd(), "test", "--engine", "vm", "--skip-tag", "native"],
-                    "logic_or_test_or_verify",
-                )
-            )
+            vm_cmd = [*self._base_cmd(), "test", "--engine", "vm", "--skip-tag", "native"]
+            if caps.has_test_timeout:
+                vm_cmd.extend(["--timeout", str(max(1, int(self.stage_timeout_s)))])
+            stage_plan.append(("vm_test", vm_cmd, "logic_or_test_or_verify"))
         if run_native:
-            stage_plan.append(
-                (
-                    "native_test",
-                    [*self._base_cmd(), "test", "--engine", "native", "--release"],
-                    "logic_or_test_or_verify",
-                )
-            )
+            nat_cmd = [*self._base_cmd(), "test", "--engine", "native", "--release"]
+            if caps.has_test_timeout:
+                nat_cmd.extend(["--timeout", str(max(1, int(self.stage_timeout_s)))])
+            stage_plan.append(("native_test", nat_cmd, "logic_or_test_or_verify"))
         if run_verify:
             stage_plan.append(("verify", [*self._base_cmd(), "verify"], "logic_or_test_or_verify"))
+        if self.scanner_bin:
+            stage_plan.append(
+                (
+                    "blood_scanner",
+                    [self.scanner_bin, ".", "--format", "json"],
+                    "compiler_or_effect_or_cap",
+                )
+            )
 
         if not stage_plan:
             diag = Diagnostic(
@@ -450,22 +480,25 @@ class BloodVerificationRunner:
                 diagnostics=(diag,),
             )
 
-        for stage_name, cmd, default_bucket in stage_plan:
-            res = self._run_stage(stage_name, cmd, workspace, env)
-            stages.append(res)
-            all_diags.extend(res.diagnostics)
-            if not res.passed:
-                bucket = "timeout_or_transport" if res.timed_out else default_bucket
-                return VerificationReport(
-                    passed=False,
-                    failure_bucket=bucket,
-                    failed_stage=stage_name,
-                    total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
-                    capability_diff=cap_diff,
-                    tampered_files=(),
-                    stages=tuple(stages),
-                    diagnostics=tuple(all_diags),
-                )
+        with tempfile.TemporaryDirectory(prefix="blood_cache_") as cache_tmp:
+            env = offline_blood_env(Path(cache_tmp))
+            for stage_name, cmd, default_bucket in stage_plan:
+                res = self._run_stage(stage_name, cmd, workspace, env)
+                stages.append(res)
+                all_diags.extend(res.diagnostics)
+                if not res.passed:
+                    infra = res.timed_out or res.is_infra_failure
+                    bucket = "timeout_or_transport" if infra else default_bucket
+                    return VerificationReport(
+                        passed=False,
+                        failure_bucket=bucket,
+                        failed_stage=stage_name,
+                        total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                        capability_diff=cap_diff,
+                        tampered_files=(),
+                        stages=tuple(stages),
+                        diagnostics=tuple(all_diags),
+                    )
 
         return VerificationReport(
             passed=True,
@@ -526,17 +559,31 @@ class RepairLoop:
         self.skill_tier = skill_tier
         self.max_turns = max(1, max_turns)
 
-    def _build_system_prompt(self) -> str:
-        skill_text = self.pack.skill_for_tier(self.skill_tier)
-        return (
-            f"{skill_text.strip()}\n\n"
+    def _build_system_prompt(self, language: str = "blood") -> str:
+        lang = language.strip().lower()
+        sample_file = (
+            "src/lib.rs" if lang == "rust" else ("solution.py" if lang == "python" else "src.blood")
+        )
+        cap_rule = (
+            " Never widen capabilities in package.blood."
+            if lang == "blood"
+            else " Do not modify protected test files."
+        )
+        format_block = (
             "## Output Format\n"
             "Return updated file contents using fenced blocks with `file=<relative_path>`:\n"
-            "```blood file=src.blood\n"
+            f"```{lang} file={sample_file}\n"
             "<complete updated file>\n"
             "```\n"
-            "Only edit files listed as editable. Never widen capabilities in package.blood.\n"
+            f"Only edit files listed as editable.{cap_rule}\n"
         )
+        if lang != "blood" or self.skill_tier == "raw":
+            return (
+                f"You are an expert {lang} software engineer. Solve the task cleanly and "
+                "pass all tests.\n\n" + format_block
+            )
+        skill_text = self.pack.skill_for_tier(self.skill_tier)
+        return f"{skill_text.strip()}\n\n{format_block}"
 
     def _materialize_workspace(self, workspace: Path, files: Mapping[str, str]) -> None:
         root = workspace.resolve()
@@ -553,18 +600,24 @@ class RepairLoop:
         baseline_pkg = task.baseline_files.get("package.blood")
         editable_set = frozenset(task.editable_files)
 
+        lang = task.language.strip().lower()
         messages: list[dict[str, str]] = [
-            {"role": "system", "content": self._build_system_prompt()},
+            {"role": "system", "content": self._build_system_prompt(lang)},
             {
                 "role": "user",
                 "content": (
                     f"Task: {task.title} ({task.task_id})\n"
+                    f"Language: {lang}\n"
                     f"Editable files: {', '.join(task.editable_files)}\n"
-                    f"Allowed capabilities: {', '.join(task.allowed_caps) or '(none)'}\n\n"
-                    f"{task.prompt}\n\n"
+                    + (
+                        f"Allowed capabilities: {', '.join(task.allowed_caps) or '(none)'}\n"
+                        if lang == "blood"
+                        else ""
+                    )
+                    + f"\n{task.prompt}\n\n"
                     "Current editable files:\n"
                     + "\n\n".join(
-                        f"```blood file={rel}\n{task.baseline_files.get(rel, '')}\n```"
+                        f"```{lang} file={rel}\n{task.baseline_files.get(rel, '')}\n```"
                         for rel in task.editable_files
                     )
                 ),
@@ -722,14 +775,16 @@ class RepairLoop:
                 continue
 
             self._materialize_workspace(workspace, edits)
-            report = self.verifier.verify_workspace(
-                workspace,
-                baseline_package_text=baseline_pkg,
-                allowed_caps=task.allowed_caps,
-                protected_hashes=protected_hashes,
-                run_native=task.requires_native,
-                run_verify=task.requires_verify,
-            )
+            verify_kwargs: dict[str, Any] = {
+                "baseline_package_text": baseline_pkg,
+                "allowed_caps": task.allowed_caps,
+                "protected_hashes": protected_hashes,
+                "run_native": task.requires_native,
+                "run_verify": task.requires_verify,
+            }
+            if hasattr(self.verifier, "blood_verifier"):
+                verify_kwargs["language"] = lang
+            report = self.verifier.verify_workspace(workspace, **verify_kwargs)
             latency_ms = (time.perf_counter() - t0) * 1000.0
             attempt = AttemptResult(
                 task_id=task.task_id,

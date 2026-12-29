@@ -276,3 +276,157 @@ def test_cli_pack_build_and_upgrade(tmp_path: Path, capsys) -> None:
     assert diff["from_version"] == "0.0.25"
     assert diff["to_version"] == "0.0.26"
     assert "has_lint_json" in diff["added_flags"]
+
+
+def test_suite_v1_42_tasks_and_live_python_parity_integrity(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    from blood_agent_harness.pack import diff_packs, load_pack
+
+    repo_root = Path(__file__).resolve().parents[1]
+    p25 = load_pack(repo_root / "packs" / "blood-0.0.25")
+    p26 = load_pack(repo_root / "packs" / "blood-0.0.26")
+    delta = diff_packs(p25, p26)
+    assert delta.from_version == "0.0.25"
+    assert delta.to_version == "0.0.26"
+    assert "std.bytes.Bytes.new" in delta.added_stdlib_symbols
+
+    suite_tasks = load_tasks(repo_root / "benchmarks" / "suite_v1")
+    assert len(suite_tasks) == 42
+    blood_only = load_tasks(repo_root / "benchmarks" / "suite_v1", language="blood")
+    assert len(blood_only) == 30
+    by_lang: dict[str, int] = {}
+    for t in suite_tasks:
+        by_lang[t.language] = by_lang.get(t.language, 0) + 1
+        assert set(t.reference_files) <= set(t.editable_files)
+    assert by_lang == {"blood": 30, "rust": 6, "python": 6}
+
+    # Verify all 6 Python parity tasks against REAL pytest (baseline MUST fail, reference MUST pass)
+    for py_task in [t for t in suite_tasks if t.language == "python"]:
+        ws = tmp_path / py_task.task_id
+        ws.mkdir()
+        for rel, content in py_task.baseline_files.items():
+            (ws / rel).write_text(content, encoding="utf-8")
+        base_rc = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q"], cwd=ws, capture_output=True, check=False
+        ).returncode
+        assert base_rc != 0, f"Baseline unexpectedly passed for {py_task.task_id}"
+        for rel, content in py_task.reference_files.items():
+            (ws / rel).write_text(content, encoding="utf-8")
+        ref_rc = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q"], cwd=ws, capture_output=True, check=False
+        ).returncode
+        assert ref_rc == 0, f"Reference failed for {py_task.task_id}"
+
+    # Verify all 6 Rust parity tasks when cargo is installed
+    import shutil
+
+    cargo_bin = shutil.which("cargo")
+    if cargo_bin:
+        for rs_task in [t for t in suite_tasks if t.language == "rust"]:
+            ws = tmp_path / rs_task.task_id
+            ws.mkdir()
+            for rel, content in rs_task.baseline_files.items():
+                p = ws / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+            base_rc = subprocess.run(
+                [cargo_bin, "test", "--offline", "-q"], cwd=ws, capture_output=True, check=False
+            ).returncode
+            assert base_rc != 0, f"Rust baseline unexpectedly passed for {rs_task.task_id}"
+            for rel, content in rs_task.reference_files.items():
+                p = ws / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+            ref_rc = subprocess.run(
+                [cargo_bin, "test", "--offline", "-q"], cwd=ws, capture_output=True, check=False
+            ).returncode
+            assert ref_rc == 0, f"Rust reference failed for {rs_task.task_id}"
+
+
+def test_verifier_preflight_scanner_and_long_stdout_infra_bucket(tmp_path: Path, capsys) -> None:
+    from blood_agent_harness.pack import load_pack
+
+    repo_root = Path(__file__).resolve().parents[1]
+    p26 = load_pack(repo_root / "packs" / "blood-0.0.26")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    pkg = 'Package {\n  name: "demo"\n  version: "0.1.0"\n  toolchain: "0.0.26"\n  caps: []\n}\n'
+    (ws / "package.blood").write_text(pkg, encoding="utf-8")
+    (ws / "main.blood").write_text("namespace demo\n", encoding="utf-8")
+
+    seen_cmds: list[list[str]] = []
+
+    def recording_runner(cmd: list[str], cwd: Path | None, env: dict[str, str], timeout_s: float):
+        seen_cmds.append(cmd)
+        return 0, "", ""
+
+    verifier = BloodVerificationRunner(
+        p26,
+        blood_bin="blood",
+        preflight_bin="blood-preflight",
+        scanner_bin="blood-scanner",
+        runner=recording_runner,
+    )
+    report = verifier.verify_workspace(ws, baseline_package_text=pkg, allowed_caps=())
+    assert report.passed
+    assert [s.stage for s in report.stages] == [
+        "preflight",
+        "check",
+        "lint",
+        "vm_test",
+        "blood_scanner",
+    ]
+    assert "--all-errors" in seen_cmds[1]
+    assert "--read-only-store" not in seen_cmds[1]
+    assert "--json" in seen_cmds[1]
+    assert seen_cmds[2][-1] == "lint"
+    assert "--json" in seen_cmds[2]
+    assert "--timeout" in seen_cmds[3]
+
+    # Infra error past char 400 on stdout must still bucket as timeout_or_transport
+    def late_infra_runner(cmd: list[str], cwd: Path | None, env: dict[str, str], timeout_s: float):
+        return 1, ("x" * 500) + "\ncould not start clang: ENOENT\n", "minor stderr"
+
+    infra_verifier = BloodVerificationRunner(p26, runner=late_infra_runner)
+    infra_report = infra_verifier.verify_workspace(ws, baseline_package_text=pkg, allowed_caps=())
+    assert not infra_report.passed
+    assert infra_report.failure_bucket == "timeout_or_transport"
+    assert infra_report.stages[0].is_infra_failure is True
+
+    # CLI `lookup` subcommand offline smoke check on BOTH 0.0.25 and 0.0.26 packs
+    for pack_name in ("blood-0.0.25", "blood-0.0.26"):
+        rc = cli_main(
+            [
+                "lookup",
+                "--pack",
+                str(repo_root / "packs" / pack_name),
+                "--kind",
+                "map",
+                "--query",
+                "std.*min*",
+                "--blood-bin",
+                "nonexistent-blood-binary-for-offline-test",
+            ]
+        )
+        assert rc == 0
+        lkp = json.loads(capsys.readouterr().out)
+        assert "std.num.min" in lkp["result"]
+
+    # CLI `check-tasks --language python` dispatches cleanly to PythonVerificationRunner
+    rc_py = cli_main(
+        [
+            "check-tasks",
+            "--pack",
+            str(repo_root / "packs" / "blood-0.0.26"),
+            "--tasks-dir",
+            str(repo_root / "benchmarks" / "suite_v1"),
+            "--language",
+            "python",
+        ]
+    )
+    assert rc_py == 0
+    py_chk = json.loads(capsys.readouterr().out)
+    assert py_chk["tasks_checked"] == 6
+    assert py_chk["all_valid"] is True

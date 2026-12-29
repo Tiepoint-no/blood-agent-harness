@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"task_a03_sorted_strict_paths\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solver.blood": "namespace task_a03_sorted_strict_paths\n\npriv struct Refused { reason: str }\n\npriv fn check_sorted(paths: Vec<str>) -> u64 fails { Refused } {\n    paths.len()\n}\n",
+    "solver_tests.blood": "namespace task_a03_sorted_strict_paths\n\ntest \"checks_a03_sorted_strict_paths\" {\n    assert (try check_sorted([\"a\", \"b\", \"c\"])) is .Ok(3)\n    assert (try check_sorted([\"b\", \"a\"])) is .Err(Refused { reason: \"order\" })\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "A_parsers",
+  "editable_files": [
+    "solver.blood"
+  ],
+  "language": "blood",
+  "prompt": "Verify every path is strictly greater than the previous path and non-empty.",
+  "protected_files": [
+    "package.blood",
+    "solver_tests.blood"
+  ],
+  "reference_files": {
+    "solver.blood": "namespace task_a03_sorted_strict_paths\n\npriv struct Refused { reason: str }\n\npriv fn check_sorted(paths: Vec<str>) -> u64 fails { Refused } {\n    let prev = \"\"\n    for p in paths {\n        if p.is_empty() { fail Refused { reason: \"empty\" } }\n        if !prev.is_empty() && !(prev < p) { fail Refused { reason: \"order\" } }\n        prev = p.clone()\n    }\n    paths.len()\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_a03_sorted_strict_paths",
+  "title": "Strict ascending unique path list check"
+}

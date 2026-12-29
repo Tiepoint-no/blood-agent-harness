@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"task_c02_bounded_queue\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "state.blood": "namespace task_c02_bounded_queue\n\npriv struct Refused { reason: str }\n\npriv fn enqueue(depth: u64, cap: u64) -> u64 fails { Refused } {\n    depth + 1\n}\n",
+    "state_tests.blood": "namespace task_c02_bounded_queue\n\ntest \"checks_c02_bounded_queue\" {\n    assert (try enqueue(4, 4)) is .Err(Refused { reason: \"full\" })\n    assert (try enqueue(3, 4)) is .Ok(4)\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "C_state_verify",
+  "editable_files": [
+    "state.blood"
+  ],
+  "language": "blood",
+  "prompt": "Accept enqueue only when `depth < cap`; return new depth.",
+  "protected_files": [
+    "package.blood",
+    "state_tests.blood"
+  ],
+  "reference_files": {
+    "state.blood": "namespace task_c02_bounded_queue\n\npriv struct Refused { reason: str }\n\npriv fn enqueue(depth: u64, cap: u64) -> u64 fails { Refused } {\n    if depth >= cap { fail Refused { reason: \"full\" } }\n    depth + 1\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_c02_bounded_queue",
+  "title": "Bounded queue admission rejects overflow"
+}

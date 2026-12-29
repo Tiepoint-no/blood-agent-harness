@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"task_a07_header_framing\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solver.blood": "namespace task_a07_header_framing\n\npriv struct Refused { reason: str }\n\npriv fn check_framing(text: str) -> u64 fails { Refused } {\n    text.split(\"\\n\").len()\n}\n",
+    "solver_tests.blood": "namespace task_a07_header_framing\n\ntest \"checks_a07_header_framing\" {\n    assert (try check_framing(\"manifest_v1\\nrow1\\n\")) is .Ok(1)\n    assert (try check_framing(\"manifest_v1\\nrow1\")) is .Err(Refused { reason: \"framing\" })\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "A_parsers",
+  "editable_files": [
+    "solver.blood"
+  ],
+  "language": "blood",
+  "prompt": "Require exact `manifest_v1\\n` header, trailing LF, and zero CR bytes.",
+  "protected_files": [
+    "package.blood",
+    "solver_tests.blood"
+  ],
+  "reference_files": {
+    "solver.blood": "namespace task_a07_header_framing\n\npriv struct Refused { reason: str }\n\npriv fn check_framing(text: str) -> u64 fails { Refused } {\n    if !text.starts_with(\"manifest_v1\\n\") || !text.ends_with(\"\\n\") || text.contains(\"\\r\") {\n        fail Refused { reason: \"framing\" }\n    }\n    text.split(\"\\n\").len() - 2\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_a07_header_framing",
+  "title": "Strict newline-terminated manifest framing"
+}

@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"task_a01_canonical_row\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solver.blood": "namespace task_a01_canonical_row\n\npriv struct Refused { reason: str }\n\npriv fn parse_row(line: str) -> u64 fails { Refused } {\n    let cols = line.split(\"\\t\\t\")\n    if cols.len() != 2 { fail Refused { reason: \"cols\" } }\n    std.num.parse_u64(cols[1]) catch { std.Malformed { .. } | std.Overflow {} => fail Refused { reason: \"num\" } }\n}\n",
+    "solver_tests.blood": "namespace task_a01_canonical_row\n\ntest \"checks_a01_canonical_row\" {\n    assert (try parse_row(\"a\\t\\t007\")) is .Err(Refused { reason: \"noncanonical\" })\n    assert (try parse_row(\"a\\t\\t7\\r\")) is .Err(Refused { reason: \"cr\" })\n    assert (try parse_row(\"a\\t\\t7\")) is .Ok(7)\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "A_parsers",
+  "editable_files": [
+    "solver.blood"
+  ],
+  "language": "blood",
+  "prompt": "Reject carriage returns, wrong column counts, and non-canonical integers (leading zeros).",
+  "protected_files": [
+    "package.blood",
+    "solver_tests.blood"
+  ],
+  "reference_files": {
+    "solver.blood": "namespace task_a01_canonical_row\n\npriv struct Refused { reason: str }\n\npriv fn parse_row(line: str) -> u64 fails { Refused } {\n    if line.contains(\"\\r\") { fail Refused { reason: \"cr\" } }\n    let cols = line.split(\"\\t\\t\")\n    if cols.len() != 2 { fail Refused { reason: \"cols\" } }\n    let n = std.num.parse_u64(cols[1]) catch { std.Malformed { .. } | std.Overflow {} => fail Refused { reason: \"num\" } }\n    if cols[1] != \"$n\" { fail Refused { reason: \"noncanonical\" } }\n    n\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_a01_canonical_row",
+  "title": "Canonical double-tab row parser"
+}
