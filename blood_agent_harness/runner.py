@@ -12,7 +12,7 @@ import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from .capabilities import check_capability_ceiling
 from .diagnostics import compress_diagnostics, is_infrastructure_failure, parse_diagnostics
@@ -559,17 +559,31 @@ class RepairLoop:
         self.skill_tier = skill_tier
         self.max_turns = max(1, max_turns)
 
-    def _build_system_prompt(self) -> str:
-        skill_text = self.pack.skill_for_tier(self.skill_tier)
-        return (
-            f"{skill_text.strip()}\n\n"
+    def _build_system_prompt(self, language: str = "blood") -> str:
+        lang = language.strip().lower()
+        sample_file = (
+            "src/lib.rs" if lang == "rust" else ("solution.py" if lang == "python" else "src.blood")
+        )
+        cap_rule = (
+            " Never widen capabilities in package.blood."
+            if lang == "blood"
+            else " Do not modify protected test files."
+        )
+        format_block = (
             "## Output Format\n"
             "Return updated file contents using fenced blocks with `file=<relative_path>`:\n"
-            "```blood file=src.blood\n"
+            f"```{lang} file={sample_file}\n"
             "<complete updated file>\n"
             "```\n"
-            "Only edit files listed as editable. Never widen capabilities in package.blood.\n"
+            f"Only edit files listed as editable.{cap_rule}\n"
         )
+        if lang != "blood" or self.skill_tier == "raw":
+            return (
+                f"You are an expert {lang} software engineer. Solve the task cleanly and "
+                "pass all tests.\n\n" + format_block
+            )
+        skill_text = self.pack.skill_for_tier(self.skill_tier)
+        return f"{skill_text.strip()}\n\n{format_block}"
 
     def _materialize_workspace(self, workspace: Path, files: Mapping[str, str]) -> None:
         root = workspace.resolve()
@@ -586,18 +600,24 @@ class RepairLoop:
         baseline_pkg = task.baseline_files.get("package.blood")
         editable_set = frozenset(task.editable_files)
 
+        lang = task.language.strip().lower()
         messages: list[dict[str, str]] = [
-            {"role": "system", "content": self._build_system_prompt()},
+            {"role": "system", "content": self._build_system_prompt(lang)},
             {
                 "role": "user",
                 "content": (
                     f"Task: {task.title} ({task.task_id})\n"
+                    f"Language: {lang}\n"
                     f"Editable files: {', '.join(task.editable_files)}\n"
-                    f"Allowed capabilities: {', '.join(task.allowed_caps) or '(none)'}\n\n"
-                    f"{task.prompt}\n\n"
+                    + (
+                        f"Allowed capabilities: {', '.join(task.allowed_caps) or '(none)'}\n"
+                        if lang == "blood"
+                        else ""
+                    )
+                    + f"\n{task.prompt}\n\n"
                     "Current editable files:\n"
                     + "\n\n".join(
-                        f"```blood file={rel}\n{task.baseline_files.get(rel, '')}\n```"
+                        f"```{lang} file={rel}\n{task.baseline_files.get(rel, '')}\n```"
                         for rel in task.editable_files
                     )
                 ),
@@ -755,14 +775,16 @@ class RepairLoop:
                 continue
 
             self._materialize_workspace(workspace, edits)
-            report = self.verifier.verify_workspace(
-                workspace,
-                baseline_package_text=baseline_pkg,
-                allowed_caps=task.allowed_caps,
-                protected_hashes=protected_hashes,
-                run_native=task.requires_native,
-                run_verify=task.requires_verify,
-            )
+            verify_kwargs: dict[str, Any] = {
+                "baseline_package_text": baseline_pkg,
+                "allowed_caps": task.allowed_caps,
+                "protected_hashes": protected_hashes,
+                "run_native": task.requires_native,
+                "run_verify": task.requires_verify,
+            }
+            if hasattr(self.verifier, "blood_verifier"):
+                verify_kwargs["language"] = lang
+            report = self.verifier.verify_workspace(workspace, **verify_kwargs)
             latency_ms = (time.perf_counter() - t0) * 1000.0
             attempt = AttemptResult(
                 task_id=task.task_id,

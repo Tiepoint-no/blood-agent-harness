@@ -256,9 +256,15 @@ def extract_stdlib_from_compiler(
     symbols: dict[str, str] = {}
     rc_map, out_map, err_map = runner([*prefix, "map", "--sig", "std.*"], None, env, timeout_s)
     if rc_map != 0 and "no Blood workspace or package found" in strip_ansi(f"{out_map}\n{err_map}"):
-        ver = blood_version or "0.0.26"
+        ver = blood_version.strip()
+        if not ver:
+            ver = probe_compiler(blood_bin, runner=runner, timeout_s=timeout_s).semver
         with tempfile.TemporaryDirectory(prefix="blood_stdlib_probe_") as tmp:
-            ws = Path(tmp)
+            tmp_path = Path(tmp)
+            ws = tmp_path / "ws"
+            cache_dir = tmp_path / "cache"
+            ws.mkdir()
+            cache_dir.mkdir()
             (ws / "package.blood").write_text(
                 f'Package {{\n  name: "stdlib_probe"\n  version: "0.1.0"\n'
                 f'  toolchain: "{ver}"\n  caps: []\n}}\n',
@@ -267,9 +273,17 @@ def extract_stdlib_from_compiler(
             (ws / "main.blood").write_text(
                 "namespace stdlib_probe\n\nfn main() {}\n", encoding="utf-8"
             )
-            runner([blood_bin, "--frozen", "check"], ws, env, timeout_s)
+            probe_env = offline_blood_env(cache_dir)
+            rc_init, out_init, err_init = runner(
+                [blood_bin, "--frozen", "check"], ws, probe_env, timeout_s
+            )
+            if rc_init != 0:
+                raise RuntimeError(
+                    f"failed to initialize probe workspace for stdlib extraction (exit={rc_init}): "
+                    f"{strip_ansi(err_init or out_init).strip()}"
+                )
             rc_map, out_map, err_map = runner(
-                [*prefix, "map", "--sig", "std.*"], ws, env, timeout_s
+                [*prefix, "map", "--sig", "std.*"], ws, probe_env, timeout_s
             )
     if rc_map != 0:
         raise RuntimeError(
@@ -288,14 +302,22 @@ def extract_stdlib_from_compiler(
         else:
             m = sig_re.search(line)
             if m:
-                symbols[m.group(1)] = line
+                sym = m.group(1)
+                is_impl = line.startswith("impl")
+                if not is_impl or sym not in symbols:
+                    symbols[sym] = line
     rc_guide, out_guide, err_guide = runner([blood_bin, "guide", "std"], None, env, timeout_s)
     if rc_guide != 0:
         raise RuntimeError(
             f"failed to extract stdlib guide via `blood guide std` (exit={rc_guide}): "
             f"{strip_ansi(err_guide or out_guide).strip()}"
         )
-    guide_excerpt = strip_ansi(out_guide).strip()[:4000]
+    guide_full = strip_ansi(out_guide).strip()
+    if len(guide_full) > 4000:
+        cut = guide_full[:4000].rfind("\n")
+        guide_excerpt = guide_full[:cut].rstrip() if cut > 0 else guide_full[:4000]
+    else:
+        guide_excerpt = guide_full
     return {
         "blood_version": blood_version,
         "source": "compiler_introspection",
@@ -664,12 +686,21 @@ def upgrade_dry_run(
         pkg_path = staged / "package.blood"
         if pkg_path.is_file():
             pkg_text = pkg_path.read_text(encoding="utf-8")
-            bumped = re.sub(
-                r'(toolchain\s*:\s*")([^"]+)(")',
-                rf"\g<1>{new_pack.blood_version}\g<3>",
-                pkg_text,
-                count=1,
-            )
+            new_lines: list[str] = []
+            replaced = False
+            for raw_line in pkg_text.splitlines(keepends=True):
+                if not replaced and not raw_line.lstrip().startswith("//"):
+                    updated = re.sub(
+                        r'(toolchain\s*:\s*")([^"]+)(")',
+                        rf"\g<1>{new_pack.blood_version}\g<3>",
+                        raw_line,
+                        count=1,
+                    )
+                    if updated != raw_line:
+                        replaced = True
+                        raw_line = updated
+                new_lines.append(raw_line)
+            bumped = "".join(new_lines)
             if bumped != pkg_text:
                 pkg_path.write_text(bumped, encoding="utf-8")
                 notes.append(
@@ -677,6 +708,7 @@ def upgrade_dry_run(
                 )
 
         env = offline_blood_env(cache_dir)
+        rewrite_ok = True
         if new_pack.capabilities.has_rewrite:
             rc_rw, out_rw, err_rw = runner(
                 [
@@ -691,6 +723,7 @@ def upgrade_dry_run(
                 env,
                 timeout_s,
             )
+            rewrite_ok = rc_rw == 0
             notes.append(f"rewrite exit={rc_rw}: {(out_rw or err_rw).strip()[:200]}")
 
         cmd = [blood_bin]
@@ -698,11 +731,13 @@ def upgrade_dry_run(
             cmd.append("--frozen")
         cmd.append("check")
         rc_chk, out_chk, err_chk = runner(cmd, staged, env, timeout_s)
-        canary_passed = rc_chk == 0
-        if not canary_passed:
+        canary_passed = rewrite_ok and (rc_chk == 0)
+        if rc_chk != 0:
             notes.append(
                 f"canary check failed (exit={rc_chk}): {(err_chk or out_chk).strip()[:200]}"
             )
+        elif not rewrite_ok:
+            notes.append("canary check passed, but blood rewrite exited non-zero")
         else:
             notes.append("canary check passed cleanly")
 

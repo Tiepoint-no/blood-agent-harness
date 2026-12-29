@@ -155,14 +155,33 @@ def test_pack_upgrade_diff_and_canary(tmp_path: Path) -> None:
 
     canary = tmp_path / "canary"
     canary.mkdir()
+    orig_pkg = (
+        '// comment mentioning toolchain: "0.0.25"\n'
+        'Package {\n  name: "canary"\n  version: "0.1.0"\n  toolchain: "0.0.25"\n  caps: []\n}\n'
+    )
+    (canary / "package.blood").write_text(orig_pkg, encoding="utf-8")
+    seen_canary_envs: list[tuple[Path | None, dict[str, str], str]] = []
+
+    def tracking_runner(cmd: list[str], cwd: Path | None, env: dict[str, str], timeout_s: float):
+        pkg_text = (cwd / "package.blood").read_text(encoding="utf-8") if cwd else ""
+        seen_canary_envs.append((cwd, dict(env), pkg_text))
+        return 0, "0 files would change.", ""
+
     report = upgrade_dry_run(
         old_pack=p25,
         new_pack=p26,
         canary_workspace=canary,
-        runner=_fake_runner_for_version("0.0.26"),
+        runner=tracking_runner,
     )
     assert report.canary_passed is True
     assert any("rewrite exit=0" in note for note in report.canary_notes)
+    # Source canary package.blood stays completely untouched
+    assert (canary / "package.blood").read_text(encoding="utf-8") == orig_pkg
+    assert seen_canary_envs
+    staged_cwd, staged_env, staged_pkg = seen_canary_envs[0]
+    assert staged_cwd != canary
+    assert '  toolchain: "0.0.26"' in staged_pkg
+    assert Path(staged_env["BLOOD_CACHE_DIR"]).parent != staged_cwd
 
 
 def test_compiler_lookup_and_flag_injection_guard(tmp_path: Path) -> None:
@@ -245,6 +264,20 @@ def test_compiler_lookup_and_flag_injection_guard(tmp_path: Path) -> None:
     assert "std.num.min" in offline_tool.map_signatures("std.*min*")
     assert "std.num.min" in offline_tool.show_symbol("std.num.min")
     assert "Blood std guide" in offline_tool.guide_topic("std")
+
+    # 0.0.26 pack with has_map/has_show/has_guide=True must ALSO fall back offline on rc=127
+    # or "no Blood workspace or package found"
+    def missing_bin_runner(cmd, cwd, env, timeout_s):
+        return 127, "", "executable not found: blood"
+
+    def no_workspace_runner(cmd, cwd, env, timeout_s):
+        return 1, "", "error: no Blood workspace or package found in /tmp"
+
+    for fb_runner in (missing_bin_runner, no_workspace_runner):
+        fb_tool = CompilerLookupTool(pack, runner=fb_runner)
+        assert "std.num.min" in fb_tool.map_signatures("std.num.*")
+        assert "std.num.min" in fb_tool.show_symbol("std.num.min")
+        assert "Blood std guide" in fb_tool.guide_topic("std")
 
 
 def test_probe_compiler_does_not_conflate_format_or_prose_and_extract_fails_closed(

@@ -44,25 +44,28 @@ ruff check blood_agent_harness tests scripts
 
 # Build or refresh an immutable Blood 0.0.26 Toolchain Pack directly from the compiler
 blood-harness pack-build \
-  --version 0.0.26 \
+  --probe-compiler \
+  --extract-stdlib \
+  --verify-snippets \
   --upstream-skill pack_sources/0.0.26/upstream_skill.md \
   --pitfalls pack_sources/0.0.26/pitfalls.md \
   --exemplars pack_sources/0.0.26/exemplars.md \
-  --stdlib-index pack_sources/0.0.26/stdlib_index.json \
-  --lint-json --has-verify --has-rewrite --modern-cli \
   --out packs/blood-0.0.26
 
-# Diff Blood 0.0.25 vs 0.0.26 packs
+# Diff Blood 0.0.25 vs 0.0.26 packs (and optionally dry-run a canary workspace)
 blood-harness pack-upgrade --from-pack packs/blood-0.0.25 --to-pack packs/blood-0.0.26
 
 # Read-only signature lookup (works offline via pack stdlib_index or live blood CLI)
 blood-harness lookup --pack packs/blood-0.0.26 --kind map --query 'std.num.*'
 
-# Evaluate any OpenAI-compatible local or cloud model on the 30 Blood tasks
+# Verify all 42 Blood, Rust, and Python tasks pass baseline-fails / reference-passes
+blood-harness check-tasks --pack packs/blood-0.0.26 --tasks-dir benchmarks/suite_v1 --language all
+
+# Evaluate any OpenAI-compatible local or cloud model (`--tier raw|micro|compact|full`)
 blood-harness run-eval \
   --pack packs/blood-0.0.26 \
   --tasks-dir benchmarks/suite_v1 \
-  --language blood \
+  --language all \
   --base-url http://127.0.0.1:8000/v1 \
   --model my-model \
   --tier compact \

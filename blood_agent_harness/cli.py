@@ -23,6 +23,11 @@ from .pack import (
     upgrade_dry_run,
 )
 from .runner import BloodVerificationRunner, CompilerLookupTool, OpenAICompatibleClient, RepairLoop
+from .verifiers import (
+    MultiLanguageVerificationRunner,
+    PythonVerificationRunner,
+    RustVerificationRunner,
+)
 
 
 def _resolve_binary_path(bin_arg: str) -> Path | None:
@@ -136,12 +141,19 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 def _cmd_check_tasks(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     pack = load_pack(Path(args.pack))
     tasks = load_tasks(Path(args.tasks_dir), language=args.language)
-    verifier = BloodVerificationRunner(
+    blood_verifier = BloodVerificationRunner(
         pack,
         blood_bin=args.blood_bin,
         preflight_bin=args.preflight_bin,
         scanner_bin=args.scanner_bin,
         stage_timeout_s=args.timeout_s,
+    )
+    verifier = MultiLanguageVerificationRunner(
+        blood_verifier,
+        rust_verifier=RustVerificationRunner(
+            cargo_bin=args.cargo_bin, stage_timeout_s=max(60.0, args.timeout_s)
+        ),
+        python_verifier=PythonVerificationRunner(stage_timeout_s=args.timeout_s),
     )
     results = [verify_task_integrity(task, verifier).to_dict() for task in tasks]
     all_valid = all(item["valid"] for item in results)
@@ -156,12 +168,19 @@ def _cmd_check_tasks(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 def _cmd_run_eval(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     pack = load_pack(Path(args.pack))
     tasks = load_tasks(Path(args.tasks_dir), language=args.language)
-    verifier = BloodVerificationRunner(
+    blood_verifier = BloodVerificationRunner(
         pack,
         blood_bin=args.blood_bin,
         preflight_bin=args.preflight_bin,
         scanner_bin=args.scanner_bin,
         stage_timeout_s=args.timeout_s,
+    )
+    verifier = MultiLanguageVerificationRunner(
+        blood_verifier,
+        rust_verifier=RustVerificationRunner(
+            cargo_bin=args.cargo_bin, stage_timeout_s=max(60.0, args.timeout_s)
+        ),
+        python_verifier=PythonVerificationRunner(stage_timeout_s=args.timeout_s),
     )
     api_key = os.environ.get(args.api_key_env, "") if args.api_key_env else ""
     client = OpenAICompatibleClient(
@@ -263,12 +282,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_chk.add_argument("--tasks-dir", required=True)
     p_chk.add_argument("--language", default="blood", choices=("blood", "rust", "python", "all"))
     p_chk.add_argument("--blood-bin", default="blood")
+    p_chk.add_argument("--cargo-bin", default="cargo")
     p_chk.add_argument("--preflight-bin", default="")
     p_chk.add_argument("--scanner-bin", default="")
     p_chk.add_argument("--timeout-s", type=float, default=30.0)
 
     p_eval = sub.add_parser(
-        "run-eval", help="Run multi-turn Blood eval against an OpenAI-compatible model."
+        "run-eval", help="Run multi-turn Blood/Rust/Python eval against an OpenAI-compatible model."
     )
     p_eval.add_argument("--pack", required=True)
     p_eval.add_argument("--tasks-dir", required=True)
@@ -276,9 +296,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--base-url", required=True)
     p_eval.add_argument("--model", required=True)
     p_eval.add_argument("--api-key-env", default="OPENAI_API_KEY")
-    p_eval.add_argument("--tier", default="compact", choices=("micro", "compact", "full"))
+    p_eval.add_argument("--tier", default="compact", choices=("raw", "micro", "compact", "full"))
     p_eval.add_argument("--max-turns", type=int, default=4)
     p_eval.add_argument("--blood-bin", default="blood")
+    p_eval.add_argument("--cargo-bin", default="cargo")
     p_eval.add_argument("--preflight-bin", default="")
     p_eval.add_argument("--scanner-bin", default="")
     p_eval.add_argument("--timeout-s", type=float, default=30.0)

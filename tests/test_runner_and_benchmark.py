@@ -395,18 +395,38 @@ def test_verifier_preflight_scanner_and_long_stdout_infra_bucket(tmp_path: Path,
     assert infra_report.failure_bucket == "timeout_or_transport"
     assert infra_report.stages[0].is_infra_failure is True
 
-    # CLI `lookup` subcommand offline smoke check
-    rc = cli_main(
+    # CLI `lookup` subcommand offline smoke check on BOTH 0.0.25 and 0.0.26 packs
+    for pack_name in ("blood-0.0.25", "blood-0.0.26"):
+        rc = cli_main(
+            [
+                "lookup",
+                "--pack",
+                str(repo_root / "packs" / pack_name),
+                "--kind",
+                "map",
+                "--query",
+                "std.*min*",
+                "--blood-bin",
+                "nonexistent-blood-binary-for-offline-test",
+            ]
+        )
+        assert rc == 0
+        lkp = json.loads(capsys.readouterr().out)
+        assert "std.num.min" in lkp["result"]
+
+    # CLI `check-tasks --language python` dispatches cleanly to PythonVerificationRunner
+    rc_py = cli_main(
         [
-            "lookup",
+            "check-tasks",
             "--pack",
-            str(repo_root / "packs" / "blood-0.0.25"),
-            "--kind",
-            "map",
-            "--query",
-            "std.*min*",
+            str(repo_root / "packs" / "blood-0.0.26"),
+            "--tasks-dir",
+            str(repo_root / "benchmarks" / "suite_v1"),
+            "--language",
+            "python",
         ]
     )
-    assert rc == 0
-    lkp = json.loads(capsys.readouterr().out)
-    assert "std.num.min" in lkp["result"]
+    assert rc_py == 0
+    py_chk = json.loads(capsys.readouterr().out)
+    assert py_chk["tasks_checked"] == 6
+    assert py_chk["all_valid"] is True

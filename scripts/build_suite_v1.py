@@ -241,13 +241,13 @@ def _category_b_tasks() -> list[dict]:
         (
             "b04_no_net_policy",
             "Refuse network endpoints in offline policy",
-            "Fail if url is not local loopback.",
+            "Fail if url is not local loopback (127.0.0.1 or localhost authority).",
             "check_offline_url",
             "url: str",
             "str",
             "    url.clone()\n",
-            '    if url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost") { return url.clone() }\n    fail Refused { reason: "network_forbidden" }\n',
-            '    assert (try check_offline_url("https://example.com")) is .Err(Refused { reason: "network_forbidden" })\n    assert (try check_offline_url("http://127.0.0.1:8080")) is .Ok("http://127.0.0.1:8080")\n',
+            '    if url == "http://127.0.0.1" || url.starts_with("http://127.0.0.1:") || url.starts_with("http://127.0.0.1/") || url == "http://localhost" || url.starts_with("http://localhost:") || url.starts_with("http://localhost/") { return url.clone() }\n    fail Refused { reason: "network_forbidden" }\n',
+            '    assert (try check_offline_url("https://example.com")) is .Err(Refused { reason: "network_forbidden" })\n    assert (try check_offline_url("http://localhost.evil.com")) is .Err(Refused { reason: "network_forbidden" })\n    assert (try check_offline_url("http://127.0.0.1:8080")) is .Ok("http://127.0.0.1:8080")\n',
         ),
         (
             "b05_require_helper",
@@ -511,7 +511,7 @@ def _category_d_parity_tasks() -> list[dict]:
             ),
             (
                 "def unique_count(items: list[str]) -> int:\n    return len(items)\n",
-                'def unique_count(items: list[str]) -> int:\n    seen: set[str] = set()\n    for x in items:\n        k = x.lower()\n        if k in seen: raise ValueError("dup")\n        seen.add(k)\n    return len(items)\n',
+                'def unique_count(items: list[str]) -> int:\n    seen: set[str] = set()\n    for x in items:\n        k = "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in x)\n        if k in seen: raise ValueError("dup")\n        seen.add(k)\n    return len(items)\n',
                 'import pytest\nfrom solution import unique_count\ndef test_d05():\n    assert unique_count(["A", "b"]) == 2\n    with pytest.raises(ValueError):\n        unique_count(["A", "a"])\n',
             ),
         ),

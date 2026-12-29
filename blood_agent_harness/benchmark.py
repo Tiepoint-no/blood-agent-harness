@@ -155,26 +155,21 @@ def verify_task_integrity(
         protected_hashes = snapshot_file_hashes(root, task.protected_files)
         baseline_pkg = task.baseline_files.get("package.blood")
 
-        base_report = verifier.verify_workspace(
-            root,
-            baseline_package_text=baseline_pkg,
-            allowed_caps=task.allowed_caps,
-            protected_hashes=protected_hashes,
-            run_native=task.requires_native,
-            run_verify=task.requires_verify,
-        )
+        verify_kwargs: dict[str, Any] = {
+            "baseline_package_text": baseline_pkg,
+            "allowed_caps": task.allowed_caps,
+            "protected_hashes": protected_hashes,
+            "run_native": task.requires_native,
+            "run_verify": task.requires_verify,
+        }
+        if hasattr(verifier, "blood_verifier"):
+            verify_kwargs["language"] = task.language
+        base_report = verifier.verify_workspace(root, **verify_kwargs)
 
         merged_ref = dict(task.baseline_files)
         merged_ref.update(task.reference_files)
         _write_files(root, merged_ref)
-        ref_report = verifier.verify_workspace(
-            root,
-            baseline_package_text=baseline_pkg,
-            allowed_caps=task.allowed_caps,
-            protected_hashes=protected_hashes,
-            run_native=task.requires_native,
-            run_verify=task.requires_verify,
-        )
+        ref_report = verifier.verify_workspace(root, **verify_kwargs)
 
     baseline_failed = not base_report.passed
     reference_passed = ref_report.passed

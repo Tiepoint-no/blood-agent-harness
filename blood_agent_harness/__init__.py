@@ -54,6 +54,11 @@ from .runner import (
     RepairLoop,
     RepairOutcome,
 )
+from .verifiers import (
+    MultiLanguageVerificationRunner,
+    PythonVerificationRunner,
+    RustVerificationRunner,
+)
 
 __version__ = "0.2.0"
 
@@ -68,11 +73,14 @@ __all__ = [
     "Diagnostic",
     "FAILURE_BUCKETS",
     "ModelClient",
+    "MultiLanguageVerificationRunner",
     "OpenAICompatibleClient",
     "PackDiffReport",
     "PackageManifest",
+    "PythonVerificationRunner",
     "RepairLoop",
     "RepairOutcome",
+    "RustVerificationRunner",
     "SKILL_TIERS",
     "SnippetCheckResult",
     "TaskIntegrityResult",

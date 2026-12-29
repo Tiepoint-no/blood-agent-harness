@@ -15,7 +15,7 @@
     "test_solution.py"
   ],
   "reference_files": {
-    "solution.py": "def unique_count(items: list[str]) -> int:\n    seen: set[str] = set()\n    for x in items:\n        k = x.lower()\n        if k in seen: raise ValueError(\"dup\")\n        seen.add(k)\n    return len(items)\n"
+    "solution.py": "def unique_count(items: list[str]) -> int:\n    seen: set[str] = set()\n    for x in items:\n        k = \"\".join(chr(ord(c) + 32) if \"A\" <= c <= \"Z\" else c for c in x)\n        if k in seen: raise ValueError(\"dup\")\n        seen.add(k)\n    return len(items)\n"
   },
   "requires_native": false,
   "requires_verify": false,
