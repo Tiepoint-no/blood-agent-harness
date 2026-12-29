@@ -1,29 +1,55 @@
 {
   "blood_version": "0.0.25",
   "capabilities": {
+    "has_all_errors": true,
     "has_check": true,
+    "has_guide": true,
+    "has_json_global": true,
     "has_lint": true,
-    "has_lint_json": false,
+    "has_lint_json": true,
+    "has_map": true,
     "has_native_test": true,
-    "has_rewrite": false,
+    "has_read_only_store": true,
+    "has_rewrite": true,
+    "has_show": true,
+    "has_test_timeout": true,
     "has_verify": false,
     "has_vm_test": true,
     "semver": "0.0.25",
     "supports_frozen": true,
-    "version_line": "blood 0.0.25"
+    "version_line": "blood 0.0.25 (store vintage #e480e909)"
   },
-  "compiler_sha256": "",
-  "pack_sha256": "8509722d7afc2469de3ffbff5dbc18a61c8b394c4a9b60c4c213afaaf215f874",
+  "compiler_sha256": "50913458f1b8177e8a094bb49efec55f5c7d13c6fedd06feef828207a2eba1c6",
+  "pack_sha256": "f953dec37af361cfbbac869832f11611c7dcbd70cf8e9e2a16f1a6e9727c6732",
   "schema": "blood_toolchain_pack_v1",
   "skill_sha256": {
-    "compact": "14801f80545926901c04dc7b164b89880af9241ee6e292843953276c7a631a72",
-    "full": "31b772b5600e53b1fe2df1f73bc2d0196cf13f1071b263a7c0ef27be722f22a9",
+    "compact": "38850029777b4deea9968a0d6214026d0574ba2f93b08e12500413285bb4255e",
+    "full": "fa03159be80cc45ab82be9290841cc64aa6ac01f1db20ab7fc5fff4b955b1d44",
     "micro": "aad15bb440dd0b340358409a4c000efbc830e217f667aa9640aeaef31dd339fd"
   },
   "skill_token_estimates": {
-    "compact": 415,
-    "full": 586,
+    "compact": 837,
+    "full": 1010,
     "micro": 236
   },
-  "snippet_checks": []
+  "snippet_checks": [
+    {
+      "message": "",
+      "passed": true,
+      "snippet_index": 1,
+      "source_file": "skills/compact.md"
+    },
+    {
+      "message": "",
+      "passed": true,
+      "snippet_index": 1,
+      "source_file": "skills/full.md"
+    },
+    {
+      "message": "",
+      "passed": true,
+      "snippet_index": 2,
+      "source_file": "skills/full.md"
+    }
+  ]
 }

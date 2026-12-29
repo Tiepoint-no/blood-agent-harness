@@ -4,10 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from blood_agent_harness.models import CliCapabilities
+from blood_agent_harness.models import SKILL_TIERS, CliCapabilities
 from blood_agent_harness.pack import (
     build_pack,
+    compile_skill_tiers,
     diff_packs,
+    estimate_tokens,
     extract_blood_snippets,
     load_pack,
     probe_compiler,
@@ -357,3 +359,31 @@ def test_default_command_runner_kills_process_group_and_handles_permission_error
     rc_to, _, err_to = default_command_runner([sys.executable, "-c", child_code], None, {}, 0.3)
     assert rc_to == 124
     assert "timed out" in err_to
+
+
+@pytest.mark.parametrize("version", ["0.0.25", "0.0.26"])
+def test_shipped_skills_match_sources_and_verified_examples(version: str) -> None:
+    root = Path(__file__).resolve().parents[1]
+    source = root / "pack_sources" / version
+    pack = load_pack(root / "packs" / f"blood-{version}")
+    cards = compile_skill_tiers(
+        blood_version=version,
+        upstream_skill_md=(source / "upstream_skill.md").read_text(encoding="utf-8"),
+        pitfalls_md=(source / "pitfalls.md").read_text(encoding="utf-8"),
+        exemplars_md=(source / "exemplars.md").read_text(encoding="utf-8"),
+    )
+    assert pack.blood_version == version
+    for tier, card in cards.items():
+        assert pack.skill_for_tier(tier) == card
+        assert estimate_tokens(card) <= SKILL_TIERS[tier]
+    compact = extract_blood_snippets(cards["compact"])
+    assert compact
+    assert cards["compact"].count("```") == 2 * len(compact)
+    assert set(compact) <= set(extract_blood_snippets(cards["full"]))
+    expected = [
+        (f"skills/{tier}.md", index)
+        for tier, card in sorted(cards.items())
+        for index, _ in enumerate(extract_blood_snippets(card), 1)
+    ]
+    assert [(s.source_file, s.snippet_index) for s in pack.snippet_checks] == expected
+    assert all(s.passed for s in pack.snippet_checks)

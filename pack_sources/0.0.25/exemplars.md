@@ -17,6 +17,6 @@ priv fn parse_size(raw: str) -> u64 fails { Refused } {
 priv fn append_unique(item: Entry, mut seen: Set<str>, mut out: Vec<Entry>) fails { Refused } {
     let key = std.text.ascii_lower_str(item.path)
     if !seen.insert(key) { fail Refused { reason: "duplicate:${item.path}" } }
-    out.push(item)
+    out.push(item.clone())
 }
 ```
