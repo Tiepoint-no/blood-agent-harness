@@ -2,10 +2,10 @@
   "allowed_caps": [],
   "baseline_files": {
     "effects.blood": "namespace task_b06_option_dot_unwrap\n\npriv struct Refused { reason: str }\n\npriv fn first_nonempty(items: Vec<str>) -> str fails { Refused } {\n    fail Refused { reason: \"none\" }\n}\n",
-    "effects_tests.blood": "namespace task_b06_option_dot_unwrap\n\n@test\nfn checks_b06_option_dot_unwrap() {\n    assert (try first_nonempty([\"\", \"hi\"])) is .Ok(\"hi\")\n    assert (try first_nonempty([\"\"])) is .Err(Refused { reason: \"none\" })\n}\n",
-    "package.blood": "Package {\n    name: \"task_b06_option_dot_unwrap\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n"
+    "effects_tests.blood": "namespace task_b06_option_dot_unwrap\n\ntest \"checks_b06_option_dot_unwrap\" {\n    assert (try first_nonempty([\"\", \"hi\"])) is .Ok(\"hi\")\n    assert (try first_nonempty([\"\"])) is .Err(Refused { reason: \"none\" })\n}\n",
+    "package.blood": "Package {\n    name: \"task_b06_option_dot_unwrap\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "B_effects_caps",
   "editable_files": [
     "effects.blood"

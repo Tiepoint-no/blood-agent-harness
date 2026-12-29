@@ -319,6 +319,31 @@ def test_suite_v1_42_tasks_and_live_python_parity_integrity(tmp_path: Path) -> N
         ).returncode
         assert ref_rc == 0, f"Reference failed for {py_task.task_id}"
 
+    # Verify all 6 Rust parity tasks when cargo is installed
+    import shutil
+
+    cargo_bin = shutil.which("cargo")
+    if cargo_bin:
+        for rs_task in [t for t in suite_tasks if t.language == "rust"]:
+            ws = tmp_path / rs_task.task_id
+            ws.mkdir()
+            for rel, content in rs_task.baseline_files.items():
+                p = ws / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+            base_rc = subprocess.run(
+                [cargo_bin, "test", "--offline", "-q"], cwd=ws, capture_output=True, check=False
+            ).returncode
+            assert base_rc != 0, f"Rust baseline unexpectedly passed for {rs_task.task_id}"
+            for rel, content in rs_task.reference_files.items():
+                p = ws / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+            ref_rc = subprocess.run(
+                [cargo_bin, "test", "--offline", "-q"], cwd=ws, capture_output=True, check=False
+            ).returncode
+            assert ref_rc == 0, f"Rust reference failed for {rs_task.task_id}"
+
 
 def test_verifier_preflight_scanner_and_long_stdout_infra_bucket(tmp_path: Path, capsys) -> None:
     from blood_agent_harness.pack import load_pack
@@ -354,9 +379,10 @@ def test_verifier_preflight_scanner_and_long_stdout_infra_bucket(tmp_path: Path,
         "blood_scanner",
     ]
     assert "--all-errors" in seen_cmds[1]
-    assert "--read-only-store" in seen_cmds[1]
+    assert "--read-only-store" not in seen_cmds[1]
     assert "--json" in seen_cmds[1]
-    assert seen_cmds[2][-2:] == ["lint", "--json"]
+    assert seen_cmds[2][-1] == "lint"
+    assert "--json" in seen_cmds[2]
     assert "--timeout" in seen_cmds[3]
 
     # Infra error past char 400 on stdout must still bucket as timeout_or_transport

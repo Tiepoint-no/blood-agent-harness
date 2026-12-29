@@ -1,8 +1,9 @@
 {
   "allowed_caps": [],
   "baseline_files": {
+    "Cargo.toml": "[package]\nname = \"rust_d01_canonical_u64\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     "src/lib.rs": "#![forbid(unsafe_code)]\npub fn parse_canon(raw: &str) -> Result<u64, &'static str> {\n    raw.parse::<u64>().map_err(|_| \"bad\")\n}\n",
-    "tests/parity.rs": "#[test]\nfn checks_d01() {\n    assert_eq!(parse_canon(\"0\"), Ok(0));\n    assert_eq!(parse_canon(\"007\"), Err(\"noncanon\"));\n}\n"
+    "tests/parity.rs": "use rust_d01_canonical_u64::*;\n\n#[test]\nfn checks_d01() {\n    assert_eq!(parse_canon(\"0\"), Ok(0));\n    assert_eq!(parse_canon(\"007\"), Err(\"noncanon\"));\n}\n"
   },
   "blood_version": "",
   "category": "D_cross_language_parity",
@@ -12,6 +13,7 @@
   "language": "rust",
   "prompt": "Parse an unsigned base-10 integer, rejecting empty strings, signs, whitespace, and leading zeros (except single `0`). Keep `#![forbid(unsafe_code)]`.",
   "protected_files": [
+    "Cargo.toml",
     "tests/parity.rs"
   ],
   "reference_files": {

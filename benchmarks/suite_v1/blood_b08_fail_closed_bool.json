@@ -2,10 +2,10 @@
   "allowed_caps": [],
   "baseline_files": {
     "effects.blood": "namespace task_b08_fail_closed_bool\n\npriv struct Refused { reason: str }\n\npriv fn parse_strict_bool(raw: str) -> bool fails { Refused } {\n    !raw.is_empty()\n}\n",
-    "effects_tests.blood": "namespace task_b08_fail_closed_bool\n\n@test\nfn checks_b08_fail_closed_bool() {\n    assert (try parse_strict_bool(\"flase\")) is .Err(Refused { reason: \"invalid_bool\" })\n    assert (try parse_strict_bool(\"false\")) is .Ok(false)\n}\n",
-    "package.blood": "Package {\n    name: \"task_b08_fail_closed_bool\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n"
+    "effects_tests.blood": "namespace task_b08_fail_closed_bool\n\ntest \"checks_b08_fail_closed_bool\" {\n    assert (try parse_strict_bool(\"flase\")) is .Err(Refused { reason: \"invalid_bool\" })\n    assert (try parse_strict_bool(\"false\")) is .Ok(false)\n}\n",
+    "package.blood": "Package {\n    name: \"task_b08_fail_closed_bool\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "B_effects_caps",
   "editable_files": [
     "effects.blood"

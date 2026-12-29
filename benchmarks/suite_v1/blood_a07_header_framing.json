@@ -1,11 +1,11 @@
 {
   "allowed_caps": [],
   "baseline_files": {
-    "package.blood": "Package {\n    name: \"task_a07_header_framing\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "package.blood": "Package {\n    name: \"task_a07_header_framing\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
     "solver.blood": "namespace task_a07_header_framing\n\npriv struct Refused { reason: str }\n\npriv fn check_framing(text: str) -> u64 fails { Refused } {\n    text.split(\"\\n\").len()\n}\n",
-    "solver_tests.blood": "namespace task_a07_header_framing\n\n@test\nfn checks_a07_header_framing() {\n    assert (try check_framing(\"manifest_v1\\nrow1\\n\")) is .Ok(1)\n    assert (try check_framing(\"manifest_v1\\nrow1\")) is .Err(Refused { reason: \"framing\" })\n}\n"
+    "solver_tests.blood": "namespace task_a07_header_framing\n\ntest \"checks_a07_header_framing\" {\n    assert (try check_framing(\"manifest_v1\\nrow1\\n\")) is .Ok(1)\n    assert (try check_framing(\"manifest_v1\\nrow1\")) is .Err(Refused { reason: \"framing\" })\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "A_parsers",
   "editable_files": [
     "solver.blood"

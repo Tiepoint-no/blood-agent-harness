@@ -1,11 +1,11 @@
 {
   "allowed_caps": [],
   "baseline_files": {
-    "package.blood": "Package {\n    name: \"parity_d05_case_dedup\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "package.blood": "Package {\n    name: \"parity_d05_case_dedup\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
     "solution.blood": "namespace parity_d05\npriv struct Refused { reason: str }\npriv fn unique_count(items: Vec<str>) -> u64 fails { Refused } {\n    items.len()\n}\n",
-    "solution_tests.blood": "namespace parity_d05\n@test\nfn checks_d05() {\n    assert (try unique_count([\"A\", \"a\"])) is .Err(Refused { reason: \"dup\" })\n    assert (try unique_count([\"A\", \"b\"])) is .Ok(2)\n}\n"
+    "solution_tests.blood": "namespace parity_d05\ntest \"checks_d05\" {\n    assert (try unique_count([\"A\", \"a\"])) is .Err(Refused { reason: \"dup\" })\n    assert (try unique_count([\"A\", \"b\"])) is .Ok(2)\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "D_cross_language_parity",
   "editable_files": [
     "solution.blood"

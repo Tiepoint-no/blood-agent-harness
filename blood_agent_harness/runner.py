@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -160,8 +161,6 @@ class BloodVerificationRunner:
         cmd = [self.blood_bin]
         if self.pack.capabilities.supports_frozen:
             cmd.append("--frozen")
-        if self.pack.capabilities.has_read_only_store:
-            cmd.append("--read-only-store")
         if json_output and self.pack.capabilities.has_json_global:
             cmd.append("--json")
         return cmd
@@ -418,7 +417,6 @@ class BloodVerificationRunner:
                 diagnostics=(diag,),
             )
 
-        env = offline_blood_env(workspace / ".blood-cache")
         stage_plan: list[tuple[str, list[str], str]] = []
         if self.preflight_bin:
             stage_plan.append(
@@ -434,10 +432,10 @@ class BloodVerificationRunner:
                 check_cmd.insert(1, "--all-errors")
             stage_plan.append(("check", check_cmd, "compiler_or_effect_or_cap"))
         if caps.has_lint:
-            if caps.has_lint_json:
-                lint_cmd = [*self._base_cmd(json_output=False), "lint", "--json"]
-            elif caps.has_json_global:
+            if caps.has_json_global:
                 lint_cmd = [*self._base_cmd(json_output=True), "lint"]
+            elif caps.has_lint_json:
+                lint_cmd = [*self._base_cmd(json_output=False), "lint", "--json"]
             else:
                 lint_cmd = [*self._base_cmd(json_output=False), "lint"]
             stage_plan.append(("lint", lint_cmd, "compiler_or_effect_or_cap"))
@@ -482,23 +480,25 @@ class BloodVerificationRunner:
                 diagnostics=(diag,),
             )
 
-        for stage_name, cmd, default_bucket in stage_plan:
-            res = self._run_stage(stage_name, cmd, workspace, env)
-            stages.append(res)
-            all_diags.extend(res.diagnostics)
-            if not res.passed:
-                infra = res.timed_out or res.is_infra_failure
-                bucket = "timeout_or_transport" if infra else default_bucket
-                return VerificationReport(
-                    passed=False,
-                    failure_bucket=bucket,
-                    failed_stage=stage_name,
-                    total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
-                    capability_diff=cap_diff,
-                    tampered_files=(),
-                    stages=tuple(stages),
-                    diagnostics=tuple(all_diags),
-                )
+        with tempfile.TemporaryDirectory(prefix="blood_cache_") as cache_tmp:
+            env = offline_blood_env(Path(cache_tmp))
+            for stage_name, cmd, default_bucket in stage_plan:
+                res = self._run_stage(stage_name, cmd, workspace, env)
+                stages.append(res)
+                all_diags.extend(res.diagnostics)
+                if not res.passed:
+                    infra = res.timed_out or res.is_infra_failure
+                    bucket = "timeout_or_transport" if infra else default_bucket
+                    return VerificationReport(
+                        passed=False,
+                        failure_bucket=bucket,
+                        failed_stage=stage_name,
+                        total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                        capability_diff=cap_diff,
+                        tampered_files=(),
+                        stages=tuple(stages),
+                        diagnostics=tuple(all_diags),
+                    )
 
         return VerificationReport(
             passed=True,

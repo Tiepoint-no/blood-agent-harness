@@ -2,10 +2,10 @@
   "allowed_caps": [],
   "baseline_files": {
     "effects.blood": "namespace task_b05_require_helper\n\npriv struct Refused { reason: str }\n\npriv fn check_token(tok: str) -> str fails { Refused } {\n    tok.clone()\n}\n",
-    "effects_tests.blood": "namespace task_b05_require_helper\n\n@test\nfn checks_b05_require_helper() {\n    assert (try check_token(\"\")) is .Err(Refused { reason: \"empty\" })\n    assert (try check_token(\"ok_token\")) is .Ok(\"ok_token\")\n}\n",
-    "package.blood": "Package {\n    name: \"task_b05_require_helper\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n"
+    "effects_tests.blood": "namespace task_b05_require_helper\n\ntest \"checks_b05_require_helper\" {\n    assert (try check_token(\"\")) is .Err(Refused { reason: \"empty\" })\n    assert (try check_token(\"ok_token\")) is .Ok(\"ok_token\")\n}\n",
+    "package.blood": "Package {\n    name: \"task_b05_require_helper\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "B_effects_caps",
   "editable_files": [
     "effects.blood"

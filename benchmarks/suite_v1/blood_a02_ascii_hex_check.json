@@ -1,11 +1,11 @@
 {
   "allowed_caps": [],
   "baseline_files": {
-    "package.blood": "Package {\n    name: \"task_a02_ascii_hex_check\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "package.blood": "Package {\n    name: \"task_a02_ascii_hex_check\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
     "solver.blood": "namespace task_a02_ascii_hex_check\n\npriv struct Refused { reason: str }\n\npriv fn validate_hex64(text: str) -> bool fails { Refused } {\n    text.len() == 64\n}\n",
-    "solver_tests.blood": "namespace task_a02_ascii_hex_check\n\n@test\nfn checks_a02_ascii_hex_check() {\n    assert (try validate_hex64(\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\")) is .Ok(true)\n    assert (try validate_hex64(\"0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef\")) is .Err(Refused { reason: \"char\" })\n}\n"
+    "solver_tests.blood": "namespace task_a02_ascii_hex_check\n\ntest \"checks_a02_ascii_hex_check\" {\n    assert (try validate_hex64(\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\")) is .Ok(true)\n    assert (try validate_hex64(\"0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef\")) is .Err(Refused { reason: \"char\" })\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "A_parsers",
   "editable_files": [
     "solver.blood"

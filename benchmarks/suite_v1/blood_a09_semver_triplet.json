@@ -1,11 +1,11 @@
 {
   "allowed_caps": [],
   "baseline_files": {
-    "package.blood": "Package {\n    name: \"task_a09_semver_triplet\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "package.blood": "Package {\n    name: \"task_a09_semver_triplet\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
     "solver.blood": "namespace task_a09_semver_triplet\n\npriv struct Refused { reason: str }\n\npriv fn parse_semver_code(raw: str) -> u64 fails { Refused } {\n    0\n}\n",
-    "solver_tests.blood": "namespace task_a09_semver_triplet\n\n@test\nfn checks_a09_semver_triplet() {\n    assert (try parse_semver_code(\"0.0.26\")) is .Ok(26)\n    assert (try parse_semver_code(\"0.00.26\")) is .Err(Refused { reason: \"canon\" })\n}\n"
+    "solver_tests.blood": "namespace task_a09_semver_triplet\n\ntest \"checks_a09_semver_triplet\" {\n    assert (try parse_semver_code(\"0.0.26\")) is .Ok(26)\n    assert (try parse_semver_code(\"0.00.26\")) is .Err(Refused { reason: \"canon\" })\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "A_parsers",
   "editable_files": [
     "solver.blood"

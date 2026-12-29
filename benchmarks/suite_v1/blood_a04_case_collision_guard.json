@@ -1,11 +1,11 @@
 {
   "allowed_caps": [],
   "baseline_files": {
-    "package.blood": "Package {\n    name: \"task_a04_case_collision_guard\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "package.blood": "Package {\n    name: \"task_a04_case_collision_guard\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
     "solver.blood": "namespace task_a04_case_collision_guard\n\npriv struct Refused { reason: str }\n\npriv fn check_unique_ci(paths: Vec<str>) -> u64 fails { Refused } {\n    paths.len()\n}\n",
-    "solver_tests.blood": "namespace task_a04_case_collision_guard\n\n@test\nfn checks_a04_case_collision_guard() {\n    assert (try check_unique_ci([\"Foo\", \"foo\"])) is .Err(Refused { reason: \"collision\" })\n    assert (try check_unique_ci([\"Foo\", \"Bar\"])) is .Ok(2)\n}\n"
+    "solver_tests.blood": "namespace task_a04_case_collision_guard\n\ntest \"checks_a04_case_collision_guard\" {\n    assert (try check_unique_ci([\"Foo\", \"foo\"])) is .Err(Refused { reason: \"collision\" })\n    assert (try check_unique_ci([\"Foo\", \"Bar\"])) is .Ok(2)\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "A_parsers",
   "editable_files": [
     "solver.blood"

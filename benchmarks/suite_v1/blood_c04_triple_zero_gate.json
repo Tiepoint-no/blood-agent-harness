@@ -1,11 +1,11 @@
 {
   "allowed_caps": [],
   "baseline_files": {
-    "package.blood": "Package {\n    name: \"task_c04_triple_zero_gate\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "package.blood": "Package {\n    name: \"task_c04_triple_zero_gate\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
     "state.blood": "namespace task_c04_triple_zero_gate\n\npriv struct Refused { reason: str }\n\npriv fn can_release(r1: u64, r2: u64, r3: u64) -> bool fails { Refused } {\n    r3 == 0\n}\n",
-    "state_tests.blood": "namespace task_c04_triple_zero_gate\n\n@test\nfn checks_c04_triple_zero_gate() {\n    assert (try can_release(10, 0, 0)) is .Err(Refused { reason: \"not_idle\" })\n    assert (try can_release(0, 0, 0)) is .Ok(true)\n}\n"
+    "state_tests.blood": "namespace task_c04_triple_zero_gate\n\ntest \"checks_c04_triple_zero_gate\" {\n    assert (try can_release(10, 0, 0)) is .Err(Refused { reason: \"not_idle\" })\n    assert (try can_release(0, 0, 0)) is .Ok(true)\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "C_state_verify",
   "editable_files": [
     "state.blood"

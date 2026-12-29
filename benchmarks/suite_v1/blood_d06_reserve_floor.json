@@ -1,11 +1,11 @@
 {
   "allowed_caps": [],
   "baseline_files": {
-    "package.blood": "Package {\n    name: \"parity_d06_reserve_floor\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "package.blood": "Package {\n    name: \"parity_d06_reserve_floor\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
     "solution.blood": "namespace parity_d06\npriv struct Refused { reason: str }\npriv fn check_reserve(free_b: u64, needed: u64, floor_b: u64) -> u64 fails { Refused } {\n    free_b - needed\n}\n",
-    "solution_tests.blood": "namespace parity_d06\n@test\nfn checks_d06() {\n    assert (try check_reserve(100, 30, 80)) is .Err(Refused { reason: \"floor\" })\n    assert (try check_reserve(100, 20, 80)) is .Ok(80)\n}\n"
+    "solution_tests.blood": "namespace parity_d06\ntest \"checks_d06\" {\n    assert (try check_reserve(100, 30, 80)) is .Err(Refused { reason: \"floor\" })\n    assert (try check_reserve(100, 20, 80)) is .Ok(80)\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "D_cross_language_parity",
   "editable_files": [
     "solution.blood"

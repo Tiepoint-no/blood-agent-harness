@@ -2,10 +2,10 @@
   "allowed_caps": [],
   "baseline_files": {
     "effects.blood": "namespace task_b01_effect_translate\n\npriv struct Refused { reason: str }\n\npriv fn parse_port(raw: str) -> u64 fails { Refused } {\n    0\n}\n",
-    "effects_tests.blood": "namespace task_b01_effect_translate\n\n@test\nfn checks_b01_effect_translate() {\n    assert (try parse_port(\"8080\")) is .Ok(8080)\n    assert (try parse_port(\"0\")) is .Err(Refused { reason: \"range\" })\n}\n",
-    "package.blood": "Package {\n    name: \"task_b01_effect_translate\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n"
+    "effects_tests.blood": "namespace task_b01_effect_translate\n\ntest \"checks_b01_effect_translate\" {\n    assert (try parse_port(\"8080\")) is .Ok(8080)\n    assert (try parse_port(\"0\")) is .Err(Refused { reason: \"range\" })\n}\n",
+    "package.blood": "Package {\n    name: \"task_b01_effect_translate\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "B_effects_caps",
   "editable_files": [
     "effects.blood"

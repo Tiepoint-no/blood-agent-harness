@@ -86,7 +86,7 @@ class CompilerLookupTool:
         safe_topic = reject_flag_injection(topic, field_name="guide topic")
         if self.pack.capabilities.has_guide:
             rc, out, err = self._runner(
-                [*self._base(), "guide", safe_topic],
+                [self.blood_bin, "guide", safe_topic],
                 None,
                 offline_blood_env(),
                 self.timeout_s,

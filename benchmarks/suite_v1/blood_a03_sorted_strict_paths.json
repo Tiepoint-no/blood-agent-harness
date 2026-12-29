@@ -1,11 +1,11 @@
 {
   "allowed_caps": [],
   "baseline_files": {
-    "package.blood": "Package {\n    name: \"task_a03_sorted_strict_paths\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "package.blood": "Package {\n    name: \"task_a03_sorted_strict_paths\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
     "solver.blood": "namespace task_a03_sorted_strict_paths\n\npriv struct Refused { reason: str }\n\npriv fn check_sorted(paths: Vec<str>) -> u64 fails { Refused } {\n    paths.len()\n}\n",
-    "solver_tests.blood": "namespace task_a03_sorted_strict_paths\n\n@test\nfn checks_a03_sorted_strict_paths() {\n    assert (try check_sorted([\"a\", \"b\", \"c\"])) is .Ok(3)\n    assert (try check_sorted([\"b\", \"a\"])) is .Err(Refused { reason: \"order\" })\n}\n"
+    "solver_tests.blood": "namespace task_a03_sorted_strict_paths\n\ntest \"checks_a03_sorted_strict_paths\" {\n    assert (try check_sorted([\"a\", \"b\", \"c\"])) is .Ok(3)\n    assert (try check_sorted([\"b\", \"a\"])) is .Err(Refused { reason: \"order\" })\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "A_parsers",
   "editable_files": [
     "solver.blood"

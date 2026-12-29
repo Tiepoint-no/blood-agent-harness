@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 
 SUITE_DIR = Path(__file__).resolve().parents[1] / "benchmarks" / "suite_v1"
-BLOOD_VER = "0.0.25"
+BLOOD_VER = "0.0.26"
 
 
 def _pkg(name: str, caps: list[str] | None = None) -> str:
@@ -183,7 +183,7 @@ def _category_a_tasks() -> list[dict]:
         ns = f"task_{slug}"
         base_src = f"namespace {ns}\n\npriv struct Refused {{ reason: str }}\n\npriv fn {fn_name}({sig}) -> {ret} fails {{ Refused }} {{\n{base_body}}}\n"
         ref_src = f"namespace {ns}\n\npriv struct Refused {{ reason: str }}\n\npriv fn {fn_name}({sig}) -> {ret} fails {{ Refused }} {{\n{ref_body}}}\n"
-        test_src = f"namespace {ns}\n\n@test\nfn checks_{slug}() {{\n{test_body}}}\n"
+        test_src = f'namespace {ns}\n\ntest "checks_{slug}" {{\n{test_body}}}\n'
         tasks.append(
             _blood_task(
                 f"blood_{slug}",
@@ -280,7 +280,7 @@ def _category_b_tasks() -> list[dict]:
             "Vec<str>",
             "    []\n",
             '    let out: Vec<str> = []\n    for t in raw {\n        let clean = std.text.ascii_lower_str(t.trim())\n        if clean.is_empty() { fail Refused { reason: "blank" } }\n        out.push(clean)\n    }\n    out\n',
-            '    assert (try collect_tags([" A ", ""])) is .Err(Refused { reason: "blank" })\n    assert (try collect_tags([" A ", "B"])) is .Ok(["a", "b"])\n',
+            '    assert (try collect_tags([" A ", ""])) is .Err(Refused { reason: "blank" })\n    let got = collect_tags([" A ", "B"])?\n    assert got.len() == 2 && got[0] == "a" && got[1] == "b"\n',
         ),
         (
             "b08_fail_closed_bool",
@@ -299,7 +299,7 @@ def _category_b_tasks() -> list[dict]:
         ns = f"task_{slug}"
         base_src = f"namespace {ns}\n\npriv struct Refused {{ reason: str }}\n\npriv fn {fn_name}({sig}) -> {ret} fails {{ Refused }} {{\n{base_body}}}\n"
         ref_src = f"namespace {ns}\n\npriv struct Refused {{ reason: str }}\n\npriv fn {fn_name}({sig}) -> {ret} fails {{ Refused }} {{\n{ref_body}}}\n"
-        test_src = f"namespace {ns}\n\n@test\nfn checks_{slug}() {{\n{test_body}}}\n"
+        test_src = f'namespace {ns}\n\ntest "checks_{slug}" {{\n{test_body}}}\n'
         tasks.append(
             _blood_task(
                 f"blood_{slug}",
@@ -393,7 +393,7 @@ def _category_c_tasks() -> list[dict]:
         ns = f"task_{slug}"
         base_src = f"namespace {ns}\n\npriv struct Refused {{ reason: str }}\n\npriv fn {fn_name}({sig}) -> {ret} fails {{ Refused }} {{\n{base_body}}}\n"
         ref_src = f"namespace {ns}\n\npriv struct Refused {{ reason: str }}\n\npriv fn {fn_name}({sig}) -> {ret} fails {{ Refused }} {{\n{ref_body}}}\n"
-        test_src = f"namespace {ns}\n\n@test\nfn checks_{slug}() {{\n{test_body}}}\n"
+        test_src = f'namespace {ns}\n\ntest "checks_{slug}" {{\n{test_body}}}\n'
         tasks.append(
             _blood_task(
                 f"blood_{slug}",
@@ -422,7 +422,7 @@ def _category_d_parity_tasks() -> list[dict]:
             (
                 'namespace parity_d01\npriv struct Refused { reason: str }\npriv fn parse_canon(raw: str) -> u64 fails { Refused } {\n    std.num.parse_u64(raw) catch { std.Malformed { .. } | std.Overflow {} => fail Refused { reason: "bad" } }\n}\n',
                 'namespace parity_d01\npriv struct Refused { reason: str }\npriv fn parse_canon(raw: str) -> u64 fails { Refused } {\n    let n = std.num.parse_u64(raw) catch { std.Malformed { .. } | std.Overflow {} => fail Refused { reason: "bad" } }\n    if raw != "$n" { fail Refused { reason: "noncanon" } }\n    n\n}\n',
-                'namespace parity_d01\n@test\nfn checks_d01() {\n    assert (try parse_canon("0")) is .Ok(0)\n    assert (try parse_canon("007")) is .Err(Refused { reason: "noncanon" })\n}\n',
+                'namespace parity_d01\ntest "checks_d01" {\n    assert (try parse_canon("0")) is .Ok(0)\n    assert (try parse_canon("007")) is .Err(Refused { reason: "noncanon" })\n}\n',
             ),
             (
                 '#![forbid(unsafe_code)]\npub fn parse_canon(raw: &str) -> Result<u64, &\'static str> {\n    raw.parse::<u64>().map_err(|_| "bad")\n}\n',
@@ -442,7 +442,7 @@ def _category_d_parity_tasks() -> list[dict]:
             (
                 "namespace parity_d02\npriv struct Refused { reason: str }\npriv fn parse_flag(raw: str) -> bool fails { Refused } {\n    !raw.trim().is_empty()\n}\n",
                 'namespace parity_d02\npriv struct Refused { reason: str }\npriv fn parse_flag(raw: str) -> bool fails { Refused } {\n    let t = raw.trim()\n    if t == "true" { return true }\n    if t == "false" { return false }\n    fail Refused { reason: "invalid" }\n}\n',
-                'namespace parity_d02\n@test\nfn checks_d02() {\n    assert (try parse_flag(" false ")) is .Ok(false)\n    assert (try parse_flag("flase")) is .Err(Refused { reason: "invalid" })\n}\n',
+                'namespace parity_d02\ntest "checks_d02" {\n    assert (try parse_flag(" false ")) is .Ok(false)\n    assert (try parse_flag("flase")) is .Err(Refused { reason: "invalid" })\n}\n',
             ),
             (
                 "#![forbid(unsafe_code)]\npub fn parse_flag(raw: &str) -> Result<bool, &'static str> {\n    Ok(!raw.trim().is_empty())\n}\n",
@@ -462,7 +462,7 @@ def _category_d_parity_tasks() -> list[dict]:
             (
                 "namespace parity_d03\npriv struct Refused { reason: str }\npriv fn verify_caps(allowed: Vec<str>, requested: Vec<str>) -> bool fails { Refused } {\n    true\n}\n",
                 'namespace parity_d03\npriv struct Refused { reason: str }\npriv fn verify_caps(allowed: Vec<str>, requested: Vec<str>) -> bool fails { Refused } {\n    let s = Set.new<str>()\n    for a in allowed { s.insert(a.clone()) }\n    for r in requested { if !s.contains(r) { fail Refused { reason: "denied" } } }\n    true\n}\n',
-                'namespace parity_d03\n@test\nfn checks_d03() {\n    assert (try verify_caps([".Fs"], [".Net"])) is .Err(Refused { reason: "denied" })\n    assert (try verify_caps([".Fs"], [".Fs"])) is .Ok(true)\n}\n',
+                'namespace parity_d03\ntest "checks_d03" {\n    assert (try verify_caps([".Fs"], [".Net"])) is .Err(Refused { reason: "denied" })\n    assert (try verify_caps([".Fs"], [".Fs"])) is .Ok(true)\n}\n',
             ),
             (
                 "#![forbid(unsafe_code)]\npub fn verify_caps(_allowed: &[&str], _requested: &[&str]) -> Result<bool, &'static str> {\n    Ok(true)\n}\n",
@@ -482,7 +482,7 @@ def _category_d_parity_tasks() -> list[dict]:
             (
                 "namespace parity_d04\npriv struct Refused { reason: str }\npriv fn rollback_rev(rev: u64, target: u64) -> u64 fails { Refused } {\n    target\n}\n",
                 'namespace parity_d04\npriv struct Refused { reason: str }\npriv fn rollback_rev(rev: u64, target: u64) -> u64 fails { Refused } {\n    if target >= rev { fail Refused { reason: "invalid" } }\n    rev + 1\n}\n',
-                'namespace parity_d04\n@test\nfn checks_d04() {\n    assert (try rollback_rev(4, 1)) is .Ok(5)\n    assert (try rollback_rev(4, 4)) is .Err(Refused { reason: "invalid" })\n}\n',
+                'namespace parity_d04\ntest "checks_d04" {\n    assert (try rollback_rev(4, 1)) is .Ok(5)\n    assert (try rollback_rev(4, 4)) is .Err(Refused { reason: "invalid" })\n}\n',
             ),
             (
                 "#![forbid(unsafe_code)]\npub fn rollback_rev(_rev: u64, target: u64) -> Result<u64, &'static str> {\n    Ok(target)\n}\n",
@@ -502,7 +502,7 @@ def _category_d_parity_tasks() -> list[dict]:
             (
                 "namespace parity_d05\npriv struct Refused { reason: str }\npriv fn unique_count(items: Vec<str>) -> u64 fails { Refused } {\n    items.len()\n}\n",
                 'namespace parity_d05\npriv struct Refused { reason: str }\npriv fn unique_count(items: Vec<str>) -> u64 fails { Refused } {\n    let s = Set.new<str>()\n    for x in items { if !s.insert(std.text.ascii_lower_str(x)) { fail Refused { reason: "dup" } } }\n    items.len()\n}\n',
-                'namespace parity_d05\n@test\nfn checks_d05() {\n    assert (try unique_count(["A", "a"])) is .Err(Refused { reason: "dup" })\n    assert (try unique_count(["A", "b"])) is .Ok(2)\n}\n',
+                'namespace parity_d05\ntest "checks_d05" {\n    assert (try unique_count(["A", "a"])) is .Err(Refused { reason: "dup" })\n    assert (try unique_count(["A", "b"])) is .Ok(2)\n}\n',
             ),
             (
                 "#![forbid(unsafe_code)]\npub fn unique_count(items: &[&str]) -> Result<usize, &'static str> {\n    Ok(items.len())\n}\n",
@@ -522,7 +522,7 @@ def _category_d_parity_tasks() -> list[dict]:
             (
                 "namespace parity_d06\npriv struct Refused { reason: str }\npriv fn check_reserve(free_b: u64, needed: u64, floor_b: u64) -> u64 fails { Refused } {\n    free_b - needed\n}\n",
                 'namespace parity_d06\npriv struct Refused { reason: str }\npriv fn check_reserve(free_b: u64, needed: u64, floor_b: u64) -> u64 fails { Refused } {\n    if free_b < floor_b || needed > free_b - floor_b { fail Refused { reason: "floor" } }\n    free_b - needed\n}\n',
-                'namespace parity_d06\n@test\nfn checks_d06() {\n    assert (try check_reserve(100, 30, 80)) is .Err(Refused { reason: "floor" })\n    assert (try check_reserve(100, 20, 80)) is .Ok(80)\n}\n',
+                'namespace parity_d06\ntest "checks_d06" {\n    assert (try check_reserve(100, 30, 80)) is .Err(Refused { reason: "floor" })\n    assert (try check_reserve(100, 20, 80)) is .Ok(80)\n}\n',
             ),
             (
                 "#![forbid(unsafe_code)]\npub fn check_reserve(free_b: u64, needed: u64, _floor_b: u64) -> Result<u64, &'static str> {\n    Ok(free_b.saturating_sub(needed))\n}\n",
@@ -563,13 +563,16 @@ def _category_d_parity_tasks() -> list[dict]:
                 "blood_version": "",
                 "prompt": f"{prompt} Keep `#![forbid(unsafe_code)]`.",
                 "editable_files": ["src/lib.rs"],
-                "protected_files": ["tests/parity.rs"],
+                "protected_files": ["Cargo.toml", "tests/parity.rs"],
                 "allowed_caps": [],
                 "requires_native": False,
                 "requires_verify": False,
                 "baseline_files": {
+                    "Cargo.toml": (
+                        f'[package]\nname = "rust_{slug}"\nversion = "0.1.0"\nedition = "2021"\n'
+                    ),
                     "src/lib.rs": rust_t[0],
-                    "tests/parity.rs": rust_t[2],
+                    "tests/parity.rs": f"use rust_{slug}::*;\n\n{rust_t[2]}",
                 },
                 "reference_files": {
                     "src/lib.rs": rust_t[1],

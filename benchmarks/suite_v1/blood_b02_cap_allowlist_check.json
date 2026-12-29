@@ -2,10 +2,10 @@
   "allowed_caps": [],
   "baseline_files": {
     "effects.blood": "namespace task_b02_cap_allowlist_check\n\npriv struct Refused { reason: str }\n\npriv fn check_caps(allowed: Vec<str>, requested: Vec<str>) -> bool fails { Refused } {\n    true\n}\n",
-    "effects_tests.blood": "namespace task_b02_cap_allowlist_check\n\n@test\nfn checks_b02_cap_allowlist_check() {\n    assert (try check_caps([\".Stdio\"], [\".Net\"])) is .Err(Refused { reason: \"cap_denied\" })\n    assert (try check_caps([\".Stdio\"], [\".Stdio\"])) is .Ok(true)\n}\n",
-    "package.blood": "Package {\n    name: \"task_b02_cap_allowlist_check\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n"
+    "effects_tests.blood": "namespace task_b02_cap_allowlist_check\n\ntest \"checks_b02_cap_allowlist_check\" {\n    assert (try check_caps([\".Stdio\"], [\".Net\"])) is .Err(Refused { reason: \"cap_denied\" })\n    assert (try check_caps([\".Stdio\"], [\".Stdio\"])) is .Ok(true)\n}\n",
+    "package.blood": "Package {\n    name: \"task_b02_cap_allowlist_check\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "B_effects_caps",
   "editable_files": [
     "effects.blood"

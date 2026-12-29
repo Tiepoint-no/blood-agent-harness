@@ -1,11 +1,11 @@
 {
   "allowed_caps": [],
   "baseline_files": {
-    "package.blood": "Package {\n    name: \"task_a10_utf8_len_closure\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "package.blood": "Package {\n    name: \"task_a10_utf8_len_closure\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
     "solver.blood": "namespace task_a10_utf8_len_closure\n\npriv struct Refused { reason: str }\n\npriv fn digest_items(items: Vec<str>) -> str fails { Refused } {\n    std.enc.hex_str(std.crypto.sha256(\"\"))\n}\n",
-    "solver_tests.blood": "namespace task_a10_utf8_len_closure\n\n@test\nfn checks_a10_utf8_len_closure() {\n    assert (try digest_items([\"\"])) is .Err(Refused { reason: \"empty\" })\n    assert (try digest_items([\"alpha\"])) is .Ok(_)\n}\n"
+    "solver_tests.blood": "namespace task_a10_utf8_len_closure\n\ntest \"checks_a10_utf8_len_closure\" {\n    assert (try digest_items([\"\"])) is .Err(Refused { reason: \"empty\" })\n    assert (try digest_items([\"alpha\"])) is .Ok(_)\n}\n"
   },
-  "blood_version": "0.0.25",
+  "blood_version": "0.0.26",
   "category": "A_parsers",
   "editable_files": [
     "solver.blood"

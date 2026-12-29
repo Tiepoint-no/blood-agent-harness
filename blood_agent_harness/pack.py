@@ -168,28 +168,32 @@ def probe_compiler(
         raise ValueError(f"could not parse Blood semver from version line: {version_line!r}")
     semver = match.group(1)
 
-    rc_help, out_help, err_help = runner([blood_bin, "--help"], None, env, timeout_s)
+    rc_help, out_help, err_help = runner([blood_bin, "--help-all"], None, env, timeout_s)
+    if rc_help != 0 or not f"{out_help}{err_help}".strip():
+        rc_help, out_help, err_help = runner([blood_bin, "--help"], None, env, timeout_s)
     if rc_help != 0:
         raise RuntimeError(
             f"failed to probe `blood --help` (exit={rc_help}): {err_help or out_help}"
         )
     help_text = f"{out_help}\n{err_help}"
 
-    has_check = bool(re.search(r"(?m)^\s+check\b", help_text))
-    has_lint = bool(re.search(r"(?m)^\s+lint\b", help_text))
-    has_verify = bool(re.search(r"(?m)^\s+verify\b", help_text))
-    has_rewrite = bool(re.search(r"(?m)^\s+rewrite\b", help_text))
-    has_guide = bool(re.search(r"(?m)^\s+guide\b", help_text))
-    has_map = bool(re.search(r"(?m)^\s+map\b", help_text))
-    has_show = bool(re.search(r"(?m)^\s+show\b", help_text))
+    has_check = bool(re.search(r"(?m)^\s+(?:blood\s+)?check\b", help_text))
+    has_lint = bool(re.search(r"(?m)^\s+(?:blood\s+)?lint\b", help_text))
+    has_verify = bool(re.search(r"(?m)^\s+(?:blood\s+)?verify\b", help_text))
+    has_rewrite = bool(re.search(r"(?m)^\s+(?:blood\s+)?rewrite\b", help_text))
+    has_guide = bool(re.search(r"(?m)^\s+(?:blood\s+)?guide\b", help_text))
+    has_map = bool(re.search(r"(?m)^\s+(?:blood\s+)?map\b", help_text))
+    has_show = bool(re.search(r"(?m)^\s+(?:blood\s+)?show\b", help_text))
     supports_frozen = "--frozen" in help_text
     has_json_global = "--json" in help_text
     has_read_only_store = "--read-only-store" in help_text
     has_all_errors = "--all-errors" in help_text
-    if has_check and not has_all_errors:
+    if has_check and not (has_all_errors and has_read_only_store):
         rc_chk, out_chk, err_chk = runner([blood_bin, "check", "--help"], None, env, timeout_s)
         if rc_chk == 0:
-            has_all_errors = "--all-errors" in f"{out_chk}\n{err_chk}"
+            chk_help = f"{out_chk}\n{err_chk}"
+            has_all_errors = has_all_errors or ("--all-errors" in chk_help)
+            has_read_only_store = has_read_only_store or ("--read-only-store" in chk_help)
 
     has_lint_json = False
     if has_lint:
@@ -203,7 +207,7 @@ def probe_compiler(
     has_vm_test = False
     has_native_test = False
     has_test_timeout = False
-    if re.search(r"(?m)^\s+test\b", help_text):
+    if re.search(r"(?m)^\s+(?:blood\s+)?test\b", help_text):
         rc_test, out_test, err_test = runner([blood_bin, "test", "--help"], None, env, timeout_s)
         if rc_test != 0:
             raise RuntimeError(
@@ -250,19 +254,41 @@ def extract_stdlib_from_compiler(
     prefix = [blood_bin, "--read-only-store"] if read_only_store else [blood_bin]
     symbols: dict[str, str] = {}
     rc_map, out_map, err_map = runner([*prefix, "map", "--sig", "std.*"], None, env, timeout_s)
+    if rc_map != 0 and "no Blood workspace or package found" in strip_ansi(f"{out_map}\n{err_map}"):
+        ver = blood_version or "0.0.26"
+        with tempfile.TemporaryDirectory(prefix="blood_stdlib_probe_") as tmp:
+            ws = Path(tmp)
+            (ws / "package.blood").write_text(
+                f'Package {{\n  name: "stdlib_probe"\n  version: "0.1.0"\n'
+                f'  toolchain: "{ver}"\n  caps: []\n}}\n',
+                encoding="utf-8",
+            )
+            (ws / "main.blood").write_text(
+                "namespace stdlib_probe\n\nfn main() {}\n", encoding="utf-8"
+            )
+            runner([blood_bin, "--frozen", "check"], ws, env, timeout_s)
+            rc_map, out_map, err_map = runner(
+                [*prefix, "map", "--sig", "std.*"], ws, env, timeout_s
+            )
     if rc_map != 0:
         raise RuntimeError(
             f"failed to extract stdlib via `blood map --sig std.*` (exit={rc_map}): "
             f"{strip_ansi(err_map or out_map).strip()}"
         )
+    sig_re = re.compile(r"\b(std\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\b")
     for raw_line in strip_ansi(out_map).splitlines():
         line = raw_line.strip()
-        if not line or line.startswith("#") or not line.startswith("std."):
+        if not line or line.startswith("#") or line.endswith(".blood:"):
             continue
-        parts = line.split(None, 1)
-        if len(parts) == 2:
-            symbols[parts[0].rstrip(":")] = parts[1].strip()
-    rc_guide, out_guide, err_guide = runner([*prefix, "guide", "std"], None, env, timeout_s)
+        if line.startswith("std."):
+            parts = line.split(None, 1)
+            if len(parts) == 2:
+                symbols[parts[0].rstrip(":")] = parts[1].strip()
+        else:
+            m = sig_re.search(line)
+            if m:
+                symbols[m.group(1)] = line
+    rc_guide, out_guide, err_guide = runner([blood_bin, "guide", "std"], None, env, timeout_s)
     if rc_guide != 0:
         raise RuntimeError(
             f"failed to extract stdlib guide via `blood guide std` (exit={rc_guide}): "
@@ -307,7 +333,11 @@ def verify_snippets(
         snippets = extract_blood_snippets(markdown)
         for idx, snippet in enumerate(snippets, start=1):
             with tempfile.TemporaryDirectory(prefix="blood_snip_") as tmp:
-                root = Path(tmp)
+                tmp_path = Path(tmp)
+                root = tmp_path / "ws"
+                cache_dir = tmp_path / "cache"
+                root.mkdir()
+                cache_dir.mkdir()
                 pkg = (
                     "Package {\n"
                     '    name: "snippet_check"\n'
@@ -324,7 +354,7 @@ def verify_snippets(
                 if supports_frozen:
                     cmd.append("--frozen")
                 cmd.append("check")
-                rc, out, err = runner(cmd, root, offline_blood_env(root / ".cache"), timeout_s)
+                rc, out, err = runner(cmd, root, offline_blood_env(cache_dir), timeout_s)
                 first_err = (
                     (err or out).strip().splitlines()[0][:240] if (err or out).strip() else ""
                 )

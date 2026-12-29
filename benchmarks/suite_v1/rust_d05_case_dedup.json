@@ -1,8 +1,9 @@
 {
   "allowed_caps": [],
   "baseline_files": {
+    "Cargo.toml": "[package]\nname = \"rust_d05_case_dedup\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     "src/lib.rs": "#![forbid(unsafe_code)]\npub fn unique_count(items: &[&str]) -> Result<usize, &'static str> {\n    Ok(items.len())\n}\n",
-    "tests/parity.rs": "#[test]\nfn checks_d05() {\n    assert_eq!(unique_count(&[\"A\", \"a\"]), Err(\"dup\"));\n    assert_eq!(unique_count(&[\"A\", \"b\"]), Ok(2));\n}\n"
+    "tests/parity.rs": "use rust_d05_case_dedup::*;\n\n#[test]\nfn checks_d05() {\n    assert_eq!(unique_count(&[\"A\", \"a\"]), Err(\"dup\"));\n    assert_eq!(unique_count(&[\"A\", \"b\"]), Ok(2));\n}\n"
   },
   "blood_version": "",
   "category": "D_cross_language_parity",
@@ -12,6 +13,7 @@
   "language": "rust",
   "prompt": "Reject duplicate entries ignoring ASCII case; return count on success. Keep `#![forbid(unsafe_code)]`.",
   "protected_files": [
+    "Cargo.toml",
     "tests/parity.rs"
   ],
   "reference_files": {

@@ -13,14 +13,14 @@
     "has_rewrite": true,
     "has_show": true,
     "has_test_timeout": true,
-    "has_verify": true,
+    "has_verify": false,
     "has_vm_test": true,
     "semver": "0.0.26",
     "supports_frozen": true,
-    "version_line": "blood 0.0.26"
+    "version_line": "blood 0.0.26 (#26b18274, store vintage #33f2e756)"
   },
-  "compiler_sha256": "",
-  "pack_sha256": "3bdb16d195f7bcc54cbda0adeb97bb7867c3405b1f8e21f23407cf11734fba1d",
+  "compiler_sha256": "6fcd142d566e134b4eefa2ff63cc4bef406d5f655db441d0517d6dbb24e8ccb3",
+  "pack_sha256": "7668db0a228ecccb1b1e5e2b55d2671e02f7de98b2566242b1263a965d754161",
   "schema": "blood_toolchain_pack_v1",
   "skill_sha256": {
     "compact": "1489535fdc7c5a6e7b3a012ae31e8e054d1834b2dea79abe7ce0b9cb06b02e3a",
@@ -32,5 +32,12 @@
     "full": 649,
     "micro": 281
   },
-  "snippet_checks": []
+  "snippet_checks": [
+    {
+      "message": "",
+      "passed": true,
+      "snippet_index": 1,
+      "source_file": "skills/full.md"
+    }
+  ]
 }
