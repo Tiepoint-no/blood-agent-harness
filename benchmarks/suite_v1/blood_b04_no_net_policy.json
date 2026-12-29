@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "effects.blood": "namespace task_b04_no_net_policy\n\npriv struct Refused { reason: str }\n\npriv fn check_offline_url(url: str) -> str fails { Refused } {\n    url.clone()\n}\n",
+    "effects_tests.blood": "namespace task_b04_no_net_policy\n\n@test\nfn checks_b04_no_net_policy() {\n    assert (try check_offline_url(\"https://example.com\")) is .Err(Refused { reason: \"network_forbidden\" })\n    assert (try check_offline_url(\"http://127.0.0.1:8080\")) is .Ok(\"http://127.0.0.1:8080\")\n}\n",
+    "package.blood": "Package {\n    name: \"task_b04_no_net_policy\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n"
+  },
+  "blood_version": "0.0.25",
+  "category": "B_effects_caps",
+  "editable_files": [
+    "effects.blood"
+  ],
+  "language": "blood",
+  "prompt": "Fail if url is not local loopback.",
+  "protected_files": [
+    "package.blood",
+    "effects_tests.blood"
+  ],
+  "reference_files": {
+    "effects.blood": "namespace task_b04_no_net_policy\n\npriv struct Refused { reason: str }\n\npriv fn check_offline_url(url: str) -> str fails { Refused } {\n    if url.starts_with(\"http://127.0.0.1\") || url.starts_with(\"http://localhost\") { return url.clone() }\n    fail Refused { reason: \"network_forbidden\" }\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_b04_no_net_policy",
+  "title": "Refuse network endpoints in offline policy"
+}

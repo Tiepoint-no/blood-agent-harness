@@ -1,0 +1,24 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "solution.py": "def parse_flag(raw: str) -> bool:\n    return bool(raw.strip())\n",
+    "test_solution.py": "import pytest\nfrom solution import parse_flag\ndef test_d02():\n    assert parse_flag(\" false \") is False\n    with pytest.raises(ValueError):\n        parse_flag(\"flase\")\n"
+  },
+  "blood_version": "",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "solution.py"
+  ],
+  "language": "python",
+  "prompt": "Accept only lowercase `true` or `false` (trimmed); reject empty strings and typos such as `flase`.",
+  "protected_files": [
+    "test_solution.py"
+  ],
+  "reference_files": {
+    "solution.py": "def parse_flag(raw: str) -> bool:\n    t = raw.strip()\n    if t == \"true\": return True\n    if t == \"false\": return False\n    raise ValueError(\"invalid\")\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "python_d02_strict_bool",
+  "title": "[Python] Strict boolean flag parser"
+}

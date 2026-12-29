@@ -1,0 +1,23 @@
+{
+  "blood_version": "0.0.26",
+  "breaking_notes": [
+    "Silent pattern change (#7118): { CONST } in struct/variant patterns always binds a local variable; write { CONST: CONST } to match a const or unit variant.",
+    "Removed blood daemon and BLOOD_DAEMON* flags (#9314).",
+    "WyHash digests changed on non-zero input; kv SST v4 rejects v3."
+  ],
+  "symbols": {
+    "pkg.verify": "finite-state model checker and property-testing package",
+    "std.bytes.Bytes.new": "fn() -> std.bytes.Bytes (growable byte buffer; auto-borrows [u8])",
+    "std.crypto.sha256": "fn(bytes: [u8]) -> [u8; 32] (unaudited pre-alpha SHA-256 digest)",
+    "std.enc.hex_str": "fn(bytes: [u8]) -> str (lowercase hexadecimal encoding)",
+    "std.json.Cursor.new": "fn(text: str) -> std.json.Cursor (streaming JSON cursor; .field(name)?, .next_elem()?)",
+    "std.num.min": "fn(a: u64, b: u64) -> u64",
+    "std.num.parse_u64": "fn(text: str) -> u64 fails { std.Malformed, std.Overflow }",
+    "std.sys.Fs": "ambient filesystem capability effect (`needs { std.sys.Fs }`)",
+    "std.sys.IoError": "typed I/O failure effect (`fails { std.sys.IoError }`)",
+    "std.sys.Stdio.write_out": "fn(s: str) fails { std.sys.IoError } needs { std.sys.Stdio }",
+    "std.text.ascii_lower_str": "fn(text: str) -> str",
+    "std.text.join": "fn(parts: Vec<str>, sep: str) -> str",
+    "std.u64.MAX": "const u64 maximum value"
+  }
+}

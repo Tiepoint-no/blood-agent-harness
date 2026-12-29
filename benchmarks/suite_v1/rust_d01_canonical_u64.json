@@ -1,0 +1,24 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "src/lib.rs": "#![forbid(unsafe_code)]\npub fn parse_canon(raw: &str) -> Result<u64, &'static str> {\n    raw.parse::<u64>().map_err(|_| \"bad\")\n}\n",
+    "tests/parity.rs": "#[test]\nfn checks_d01() {\n    assert_eq!(parse_canon(\"0\"), Ok(0));\n    assert_eq!(parse_canon(\"007\"), Err(\"noncanon\"));\n}\n"
+  },
+  "blood_version": "",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "src/lib.rs"
+  ],
+  "language": "rust",
+  "prompt": "Parse an unsigned base-10 integer, rejecting empty strings, signs, whitespace, and leading zeros (except single `0`). Keep `#![forbid(unsafe_code)]`.",
+  "protected_files": [
+    "tests/parity.rs"
+  ],
+  "reference_files": {
+    "src/lib.rs": "#![forbid(unsafe_code)]\npub fn parse_canon(raw: &str) -> Result<u64, &'static str> {\n    let n = raw.parse::<u64>().map_err(|_| \"bad\")?;\n    if n.to_string() != raw { return Err(\"noncanon\"); }\n    Ok(n)\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "rust_d01_canonical_u64",
+  "title": "[Rust] Canonical unsigned integer parsing"
+}

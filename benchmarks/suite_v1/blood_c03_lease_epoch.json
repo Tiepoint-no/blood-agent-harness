@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"task_c03_lease_epoch\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "state.blood": "namespace task_c03_lease_epoch\n\npriv struct Refused { reason: str }\n\npriv fn accept_write(active_epoch: u64, incoming_epoch: u64) -> bool fails { Refused } {\n    incoming_epoch >= active_epoch\n}\n",
+    "state_tests.blood": "namespace task_c03_lease_epoch\n\n@test\nfn checks_c03_lease_epoch() {\n    assert (try accept_write(5, 4)) is .Err(Refused { reason: \"stale_lease\" })\n    assert (try accept_write(5, 5)) is .Ok(true)\n}\n"
+  },
+  "blood_version": "0.0.25",
+  "category": "C_state_verify",
+  "editable_files": [
+    "state.blood"
+  ],
+  "language": "blood",
+  "prompt": "Accept write only when `incoming_epoch == active_epoch` and `active_epoch > 0`.",
+  "protected_files": [
+    "package.blood",
+    "state_tests.blood"
+  ],
+  "reference_files": {
+    "state.blood": "namespace task_c03_lease_epoch\n\npriv struct Refused { reason: str }\n\npriv fn accept_write(active_epoch: u64, incoming_epoch: u64) -> bool fails { Refused } {\n    if active_epoch == 0 || incoming_epoch != active_epoch { fail Refused { reason: \"stale_lease\" } }\n    true\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_c03_lease_epoch",
+  "title": "Lease fencing rejects stale epochs"
+}

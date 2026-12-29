@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"parity_d02_strict_bool\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "solution.blood": "namespace parity_d02\npriv struct Refused { reason: str }\npriv fn parse_flag(raw: str) -> bool fails { Refused } {\n    !raw.trim().is_empty()\n}\n",
+    "solution_tests.blood": "namespace parity_d02\n@test\nfn checks_d02() {\n    assert (try parse_flag(\" false \")) is .Ok(false)\n    assert (try parse_flag(\"flase\")) is .Err(Refused { reason: \"invalid\" })\n}\n"
+  },
+  "blood_version": "0.0.25",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "Accept only lowercase `true` or `false` (trimmed); reject empty strings and typos such as `flase`.",
+  "protected_files": [
+    "package.blood",
+    "solution_tests.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace parity_d02\npriv struct Refused { reason: str }\npriv fn parse_flag(raw: str) -> bool fails { Refused } {\n    let t = raw.trim()\n    if t == \"true\" { return true }\n    if t == \"false\" { return false }\n    fail Refused { reason: \"invalid\" }\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_d02_strict_bool",
+  "title": "[Blood] Strict boolean flag parser"
+}

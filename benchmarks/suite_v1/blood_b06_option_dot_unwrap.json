@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "effects.blood": "namespace task_b06_option_dot_unwrap\n\npriv struct Refused { reason: str }\n\npriv fn first_nonempty(items: Vec<str>) -> str fails { Refused } {\n    fail Refused { reason: \"none\" }\n}\n",
+    "effects_tests.blood": "namespace task_b06_option_dot_unwrap\n\n@test\nfn checks_b06_option_dot_unwrap() {\n    assert (try first_nonempty([\"\", \"hi\"])) is .Ok(\"hi\")\n    assert (try first_nonempty([\"\"])) is .Err(Refused { reason: \"none\" })\n}\n",
+    "package.blood": "Package {\n    name: \"task_b06_option_dot_unwrap\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n"
+  },
+  "blood_version": "0.0.25",
+  "category": "B_effects_caps",
+  "editable_files": [
+    "effects.blood"
+  ],
+  "language": "blood",
+  "prompt": "Return first non-empty string or fail Refused { reason: \"none\" }.",
+  "protected_files": [
+    "package.blood",
+    "effects_tests.blood"
+  ],
+  "reference_files": {
+    "effects.blood": "namespace task_b06_option_dot_unwrap\n\npriv struct Refused { reason: str }\n\npriv fn first_nonempty(items: Vec<str>) -> str fails { Refused } {\n    let found: Option<str> = .None\n    for item in items {\n        if !item.is_empty() { found = .Some(item.clone()); break }\n    }\n    if found is .Some(v) { return v }\n    fail Refused { reason: \"none\" }\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_b06_option_dot_unwrap",
+  "title": "Extract Option via `is .Some(v)`"
+}

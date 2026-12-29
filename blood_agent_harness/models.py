@@ -60,13 +60,34 @@ class CliCapabilities:
     has_verify: bool
     has_rewrite: bool
     supports_frozen: bool
+    has_json_global: bool = False
+    has_read_only_store: bool = False
+    has_all_errors: bool = False
+    has_guide: bool = False
+    has_map: bool = False
+    has_show: bool = False
+    has_test_timeout: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        optional_bools = (
+            "has_json_global",
+            "has_read_only_store",
+            "has_all_errors",
+            "has_guide",
+            "has_map",
+            "has_show",
+            "has_test_timeout",
+        )
+        raw = asdict(self)
+        # Preserve v0.1 pack SHA-256 compatibility when all optional v0.2 flags are False.
+        if not any(raw[k] for k in optional_bools):
+            for k in optional_bools:
+                raw.pop(k, None)
+        return raw
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CliCapabilities:
-        bool_fields = (
+        required_bools = (
             "has_check",
             "has_lint",
             "has_lint_json",
@@ -76,9 +97,24 @@ class CliCapabilities:
             "has_rewrite",
             "supports_frozen",
         )
-        for field_name in bool_fields:
+        optional_bools = (
+            "has_json_global",
+            "has_read_only_store",
+            "has_all_errors",
+            "has_guide",
+            "has_map",
+            "has_show",
+            "has_test_timeout",
+        )
+        for field_name in required_bools:
             if type(data.get(field_name)) is not bool:
                 raise ValueError(f"CliCapabilities.{field_name} must be a boolean")
+        opt_values: dict[str, bool] = {}
+        for field_name in optional_bools:
+            val = data.get(field_name, False)
+            if type(val) is not bool:
+                raise ValueError(f"CliCapabilities.{field_name} must be a boolean")
+            opt_values[field_name] = val
         return cls(
             version_line=str(data["version_line"]),
             semver=str(data["semver"]),
@@ -90,6 +126,7 @@ class CliCapabilities:
             has_verify=data["has_verify"],
             has_rewrite=data["has_rewrite"],
             supports_frozen=data["supports_frozen"],
+            **opt_values,
         )
 
 
@@ -150,6 +187,7 @@ class VerificationStageResult:
     duration_ms: float
     diagnostics: tuple[Diagnostic, ...] = ()
     stderr_excerpt: str = ""
+    is_infra_failure: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -162,6 +200,7 @@ class VerificationStageResult:
             "duration_ms": round(self.duration_ms, 3),
             "diagnostics": [d.to_dict() for d in self.diagnostics],
             "stderr_excerpt": self.stderr_excerpt,
+            "is_infra_failure": self.is_infra_failure,
         }
 
 

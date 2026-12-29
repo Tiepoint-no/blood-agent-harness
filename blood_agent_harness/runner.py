@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Protocol
 
 from .capabilities import check_capability_ceiling
-from .diagnostics import compress_diagnostics, parse_diagnostics
+from .diagnostics import compress_diagnostics, is_infrastructure_failure, parse_diagnostics
+from .lookup import CompilerLookupTool as CompilerLookupTool
 from .models import (
     AttemptResult,
     BenchmarkTask,
@@ -25,7 +26,12 @@ from .models import (
     VerificationReport,
     VerificationStageResult,
 )
-from .pack import CommandRunner, default_command_runner, offline_blood_env, sha256_file
+from .pack import (
+    CommandRunner,
+    default_command_runner,
+    offline_blood_env,
+    sha256_file,
+)
 
 _FILE_BLOCK_RE = re.compile(
     r"```(?:blood|text|json|rust|python)?\s*file=([^\s`]+)\s*\n(.*?)```",
@@ -138,18 +144,26 @@ class BloodVerificationRunner:
         pack: ToolchainPack,
         *,
         blood_bin: str = "blood",
+        preflight_bin: str = "",
+        scanner_bin: str = "",
         stage_timeout_s: float = 30.0,
         runner: CommandRunner = default_command_runner,
     ) -> None:
         self.pack = pack
         self.blood_bin = blood_bin
+        self.preflight_bin = preflight_bin
+        self.scanner_bin = scanner_bin
         self.stage_timeout_s = stage_timeout_s
         self._runner = runner
 
-    def _base_cmd(self) -> list[str]:
+    def _base_cmd(self, *, json_output: bool = False) -> list[str]:
         cmd = [self.blood_bin]
         if self.pack.capabilities.supports_frozen:
             cmd.append("--frozen")
+        if self.pack.capabilities.has_read_only_store:
+            cmd.append("--read-only-store")
+        if json_output and self.pack.capabilities.has_json_global:
+            cmd.append("--json")
         return cmd
 
     def _run_stage(
@@ -163,6 +177,7 @@ class BloodVerificationRunner:
         rc, out, err = self._runner(cmd, workspace, env, self.stage_timeout_s)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         timed_out = rc == 124
+        infra_failure = timed_out or (rc != 0 and is_infrastructure_failure(rc, out, err))
         diags: tuple[Diagnostic, ...] = ()
         if rc != 0:
             diags = parse_diagnostics(
@@ -182,6 +197,7 @@ class BloodVerificationRunner:
             duration_ms=elapsed_ms,
             diagnostics=diags,
             stderr_excerpt=excerpt,
+            is_infra_failure=infra_failure,
         )
 
     def _check_package_manifest(
@@ -404,31 +420,47 @@ class BloodVerificationRunner:
 
         env = offline_blood_env(workspace / ".blood-cache")
         stage_plan: list[tuple[str, list[str], str]] = []
+        if self.preflight_bin:
+            stage_plan.append(
+                (
+                    "preflight",
+                    [self.preflight_bin, "audit-package", "."],
+                    "compiler_or_effect_or_cap",
+                )
+            )
         if caps.has_check:
-            stage_plan.append(("check", [*self._base_cmd(), "check"], "compiler_or_effect_or_cap"))
+            check_cmd = [*self._base_cmd(json_output=True), "check"]
+            if caps.has_all_errors:
+                check_cmd.insert(1, "--all-errors")
+            stage_plan.append(("check", check_cmd, "compiler_or_effect_or_cap"))
         if caps.has_lint:
-            lint_cmd = [*self._base_cmd(), "lint"]
             if caps.has_lint_json:
-                lint_cmd.append("--json")
+                lint_cmd = [*self._base_cmd(json_output=False), "lint", "--json"]
+            elif caps.has_json_global:
+                lint_cmd = [*self._base_cmd(json_output=True), "lint"]
+            else:
+                lint_cmd = [*self._base_cmd(json_output=False), "lint"]
             stage_plan.append(("lint", lint_cmd, "compiler_or_effect_or_cap"))
         if caps.has_vm_test:
-            stage_plan.append(
-                (
-                    "vm_test",
-                    [*self._base_cmd(), "test", "--engine", "vm", "--skip-tag", "native"],
-                    "logic_or_test_or_verify",
-                )
-            )
+            vm_cmd = [*self._base_cmd(), "test", "--engine", "vm", "--skip-tag", "native"]
+            if caps.has_test_timeout:
+                vm_cmd.extend(["--timeout", str(max(1, int(self.stage_timeout_s)))])
+            stage_plan.append(("vm_test", vm_cmd, "logic_or_test_or_verify"))
         if run_native:
-            stage_plan.append(
-                (
-                    "native_test",
-                    [*self._base_cmd(), "test", "--engine", "native", "--release"],
-                    "logic_or_test_or_verify",
-                )
-            )
+            nat_cmd = [*self._base_cmd(), "test", "--engine", "native", "--release"]
+            if caps.has_test_timeout:
+                nat_cmd.extend(["--timeout", str(max(1, int(self.stage_timeout_s)))])
+            stage_plan.append(("native_test", nat_cmd, "logic_or_test_or_verify"))
         if run_verify:
             stage_plan.append(("verify", [*self._base_cmd(), "verify"], "logic_or_test_or_verify"))
+        if self.scanner_bin:
+            stage_plan.append(
+                (
+                    "blood_scanner",
+                    [self.scanner_bin, ".", "--format", "json"],
+                    "compiler_or_effect_or_cap",
+                )
+            )
 
         if not stage_plan:
             diag = Diagnostic(
@@ -455,7 +487,8 @@ class BloodVerificationRunner:
             stages.append(res)
             all_diags.extend(res.diagnostics)
             if not res.passed:
-                bucket = "timeout_or_transport" if res.timed_out else default_bucket
+                infra = res.timed_out or res.is_infra_failure
+                bucket = "timeout_or_transport" if infra else default_bucket
                 return VerificationReport(
                     passed=False,
                     failure_bucket=bucket,

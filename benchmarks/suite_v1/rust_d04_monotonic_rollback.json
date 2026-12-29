@@ -1,0 +1,24 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "src/lib.rs": "#![forbid(unsafe_code)]\npub fn rollback_rev(_rev: u64, target: u64) -> Result<u64, &'static str> {\n    Ok(target)\n}\n",
+    "tests/parity.rs": "#[test]\nfn checks_d04() {\n    assert_eq!(rollback_rev(4, 1), Ok(5));\n    assert_eq!(rollback_rev(4, 4), Err(\"invalid\"));\n}\n"
+  },
+  "blood_version": "",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "src/lib.rs"
+  ],
+  "language": "rust",
+  "prompt": "Reject target >= rev; otherwise return rev + 1 so history stays monotonic. Keep `#![forbid(unsafe_code)]`.",
+  "protected_files": [
+    "tests/parity.rs"
+  ],
+  "reference_files": {
+    "src/lib.rs": "#![forbid(unsafe_code)]\npub fn rollback_rev(rev: u64, target: u64) -> Result<u64, &'static str> {\n    if target >= rev { return Err(\"invalid\"); }\n    Ok(rev + 1)\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "rust_d04_monotonic_rollback",
+  "title": "[Rust] Append-only rollback revision counter"
+}

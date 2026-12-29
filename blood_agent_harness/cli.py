@@ -16,12 +16,13 @@ from .models import CliCapabilities
 from .pack import (
     atomic_write_text,
     build_pack,
+    extract_stdlib_from_compiler,
     load_pack,
     probe_compiler,
     sha256_file,
     upgrade_dry_run,
 )
-from .runner import BloodVerificationRunner, OpenAICompatibleClient, RepairLoop
+from .runner import BloodVerificationRunner, CompilerLookupTool, OpenAICompatibleClient, RepairLoop
 
 
 def _resolve_binary_path(bin_arg: str) -> Path | None:
@@ -54,13 +55,30 @@ def _cmd_pack_build(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             has_verify=args.has_verify,
             has_rewrite=args.has_rewrite,
             supports_frozen=True,
+            has_json_global=args.modern_cli,
+            has_read_only_store=args.modern_cli,
+            has_all_errors=args.modern_cli,
+            has_guide=args.modern_cli,
+            has_map=args.modern_cli,
+            has_show=args.modern_cli,
+            has_test_timeout=args.modern_cli,
         )
 
     upstream_md = Path(args.upstream_skill).read_text(encoding="utf-8")
     pitfalls_md = Path(args.pitfalls).read_text(encoding="utf-8")
     exemplars_md = Path(args.exemplars).read_text(encoding="utf-8") if args.exemplars else ""
     stdlib_index = (
-        json.loads(Path(args.stdlib_index).read_text(encoding="utf-8")) if args.stdlib_index else {}
+        json.loads(Path(args.stdlib_index).read_text(encoding="utf-8"))
+        if args.stdlib_index
+        else (
+            extract_stdlib_from_compiler(
+                args.blood_bin,
+                blood_version=blood_version,
+                read_only_store=caps.has_read_only_store,
+            )
+            if args.extract_stdlib
+            else {}
+        )
     )
     diag_map = load_diagnostics_map(Path(args.diagnostics_map) if args.diagnostics_map else None)
     pack = build_pack(
@@ -101,6 +119,8 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     verifier = BloodVerificationRunner(
         pack,
         blood_bin=args.blood_bin,
+        preflight_bin=args.preflight_bin,
+        scanner_bin=args.scanner_bin,
         stage_timeout_s=args.timeout_s,
     )
     report = verifier.verify_workspace(
@@ -115,11 +135,18 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 
 def _cmd_check_tasks(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     pack = load_pack(Path(args.pack))
-    tasks = load_tasks(Path(args.tasks_dir))
-    verifier = BloodVerificationRunner(pack, blood_bin=args.blood_bin)
+    tasks = load_tasks(Path(args.tasks_dir), language=args.language)
+    verifier = BloodVerificationRunner(
+        pack,
+        blood_bin=args.blood_bin,
+        preflight_bin=args.preflight_bin,
+        scanner_bin=args.scanner_bin,
+        stage_timeout_s=args.timeout_s,
+    )
     results = [verify_task_integrity(task, verifier).to_dict() for task in tasks]
     all_valid = all(item["valid"] for item in results)
     return (0 if all_valid else 1), {
+        "language": args.language,
         "tasks_checked": len(results),
         "all_valid": all_valid,
         "results": results,
@@ -128,10 +155,12 @@ def _cmd_check_tasks(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 
 def _cmd_run_eval(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     pack = load_pack(Path(args.pack))
-    tasks = load_tasks(Path(args.tasks_dir))
+    tasks = load_tasks(Path(args.tasks_dir), language=args.language)
     verifier = BloodVerificationRunner(
         pack,
         blood_bin=args.blood_bin,
+        preflight_bin=args.preflight_bin,
+        scanner_bin=args.scanner_bin,
         stage_timeout_s=args.timeout_s,
     )
     api_key = os.environ.get(args.api_key_env, "") if args.api_key_env else ""
@@ -187,7 +216,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--upstream-skill", required=True)
     p_build.add_argument("--pitfalls", required=True)
     p_build.add_argument("--exemplars", default="")
-    p_build.add_argument("--stdlib-index", default="")
+    stdlib_grp = p_build.add_mutually_exclusive_group()
+    stdlib_grp.add_argument("--stdlib-index", default="")
+    stdlib_grp.add_argument("--extract-stdlib", action="store_true")
     p_build.add_argument("--diagnostics-map", default="")
     p_build.add_argument("--compiler-sha256", default="")
     p_build.add_argument("--blood-bin", default="blood")
@@ -196,6 +227,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--lint-json", action="store_true")
     p_build.add_argument("--has-verify", action="store_true")
     p_build.add_argument("--has-rewrite", action="store_true")
+    p_build.add_argument(
+        "--modern-cli",
+        action="store_true",
+        help="Mark Blood 0.0.25+ CLI capabilities (--json, --read-only-store, map/show/guide).",
+    )
 
     p_upg = sub.add_parser("pack-upgrade", help="Diff two packs and dry-run canary upgrade.")
     p_upg.add_argument("--from-pack", required=True)
@@ -210,31 +246,58 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--native", action="store_true")
     p_ver.add_argument("--verify", action="store_true")
     p_ver.add_argument("--blood-bin", default="blood")
+    p_ver.add_argument("--preflight-bin", default="")
+    p_ver.add_argument("--scanner-bin", default="")
     p_ver.add_argument("--timeout-s", type=float, default=30.0)
+
+    p_lkp = sub.add_parser("lookup", help="Read-only signature/doc lookup via pack or blood CLI.")
+    p_lkp.add_argument("--pack", required=True)
+    p_lkp.add_argument("--kind", required=True, choices=("map", "show", "guide"))
+    p_lkp.add_argument("--query", required=True)
+    p_lkp.add_argument("--blood-bin", default="blood")
 
     p_chk = sub.add_parser(
         "check-tasks", help="Enforce baseline-fails / reference-passes integrity gate."
     )
     p_chk.add_argument("--pack", required=True)
     p_chk.add_argument("--tasks-dir", required=True)
+    p_chk.add_argument("--language", default="blood", choices=("blood", "rust", "python", "all"))
     p_chk.add_argument("--blood-bin", default="blood")
+    p_chk.add_argument("--preflight-bin", default="")
+    p_chk.add_argument("--scanner-bin", default="")
+    p_chk.add_argument("--timeout-s", type=float, default=30.0)
 
     p_eval = sub.add_parser(
         "run-eval", help="Run multi-turn Blood eval against an OpenAI-compatible model."
     )
     p_eval.add_argument("--pack", required=True)
     p_eval.add_argument("--tasks-dir", required=True)
+    p_eval.add_argument("--language", default="blood", choices=("blood", "rust", "python", "all"))
     p_eval.add_argument("--base-url", required=True)
     p_eval.add_argument("--model", required=True)
     p_eval.add_argument("--api-key-env", default="OPENAI_API_KEY")
     p_eval.add_argument("--tier", default="compact", choices=("micro", "compact", "full"))
     p_eval.add_argument("--max-turns", type=int, default=4)
     p_eval.add_argument("--blood-bin", default="blood")
+    p_eval.add_argument("--preflight-bin", default="")
+    p_eval.add_argument("--scanner-bin", default="")
     p_eval.add_argument("--timeout-s", type=float, default=30.0)
     p_eval.add_argument("--model-timeout-s", type=float, default=120.0)
     p_eval.add_argument("--out", default="")
     p_eval.add_argument("--trajectories-out", default="")
     return parser
+
+
+def _cmd_lookup(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    pack = load_pack(Path(args.pack))
+    tool = CompilerLookupTool(pack, blood_bin=args.blood_bin)
+    if args.kind == "map":
+        text = tool.map_signatures(args.query)
+    elif args.kind == "show":
+        text = tool.show_symbol(args.query)
+    else:
+        text = tool.guide_topic(args.query)
+    return 0, {"kind": args.kind, "query": args.query, "result": text}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -244,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
         "pack-build": _cmd_pack_build,
         "pack-upgrade": _cmd_pack_upgrade,
         "verify": _cmd_verify,
+        "lookup": _cmd_lookup,
         "check-tasks": _cmd_check_tasks,
         "run-eval": _cmd_run_eval,
     }

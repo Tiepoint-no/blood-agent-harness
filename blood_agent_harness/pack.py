@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -82,38 +83,57 @@ def atomic_write_text(path: Path, content: str) -> None:
         raise
 
 
+def reject_flag_injection(arg: str, *, field_name: str = "argument") -> str:
+    """Reject user/model-supplied arguments starting with '-' (adopted from blood-mcp)."""
+    cleaned = arg.strip()
+    if not cleaned:
+        raise ValueError(f"{field_name} cannot be empty")
+    if cleaned.startswith("-"):
+        raise ValueError(f"{field_name} must not start with '-': {cleaned!r}")
+    return cleaned
+
+
 def default_command_runner(
     cmd: list[str],
     cwd: Path | None,
     env: dict[str, str],
     timeout_s: float,
 ) -> tuple[int, str, str]:
-    """Run a bounded subprocess returning (exit_code, stdout, stderr)."""
+    """Run a bounded subprocess in its own process group, killing the group on timeout."""
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
             cwd=str(cwd) if cwd else None,
             env=env,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout_s,
-            check=False,
+            start_new_session=True,
         )
-        return proc.returncode, proc.stdout, proc.stderr
-    except subprocess.TimeoutExpired as exc:
-        out = (
-            exc.stdout.decode("utf-8", errors="ignore")
-            if isinstance(exc.stdout, bytes)
-            else (exc.stdout or "")
-        )
-        err = (
-            exc.stderr.decode("utf-8", errors="ignore")
-            if isinstance(exc.stderr, bytes)
-            else (exc.stderr or "")
-        )
-        return 124, out, f"command timed out after {timeout_s}s\n{err}".strip()
     except FileNotFoundError:
         return 127, "", f"executable not found: {cmd[0]}"
+    except (PermissionError, IsADirectoryError) as exc:
+        return 126, "", f"executable not runnable ({cmd[0]}): {exc}"
+
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+        return proc.returncode, out, err
+    except subprocess.TimeoutExpired:
+        if hasattr(os, "killpg"):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+        else:  # pragma: no cover
+            proc.kill()
+        try:
+            out, err = proc.communicate(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
+            out, err = "", ""
+        return 124, out or "", f"command timed out after {timeout_s}s\n{err or ''}".strip()
 
 
 def offline_blood_env(cache_dir: Path | None = None) -> dict[str, str]:
@@ -155,11 +175,21 @@ def probe_compiler(
         )
     help_text = f"{out_help}\n{err_help}"
 
-    has_check = bool(re.search(r"\bcheck\b", help_text))
-    has_lint = bool(re.search(r"\blint\b", help_text))
-    has_verify = bool(re.search(r"\bverify\b", help_text))
-    has_rewrite = bool(re.search(r"\brewrite\b", help_text))
+    has_check = bool(re.search(r"(?m)^\s+check\b", help_text))
+    has_lint = bool(re.search(r"(?m)^\s+lint\b", help_text))
+    has_verify = bool(re.search(r"(?m)^\s+verify\b", help_text))
+    has_rewrite = bool(re.search(r"(?m)^\s+rewrite\b", help_text))
+    has_guide = bool(re.search(r"(?m)^\s+guide\b", help_text))
+    has_map = bool(re.search(r"(?m)^\s+map\b", help_text))
+    has_show = bool(re.search(r"(?m)^\s+show\b", help_text))
     supports_frozen = "--frozen" in help_text
+    has_json_global = "--json" in help_text
+    has_read_only_store = "--read-only-store" in help_text
+    has_all_errors = "--all-errors" in help_text
+    if has_check and not has_all_errors:
+        rc_chk, out_chk, err_chk = runner([blood_bin, "check", "--help"], None, env, timeout_s)
+        if rc_chk == 0:
+            has_all_errors = "--all-errors" in f"{out_chk}\n{err_chk}"
 
     has_lint_json = False
     if has_lint:
@@ -172,7 +202,8 @@ def probe_compiler(
 
     has_vm_test = False
     has_native_test = False
-    if re.search(r"\btest\b", help_text):
+    has_test_timeout = False
+    if re.search(r"(?m)^\s+test\b", help_text):
         rc_test, out_test, err_test = runner([blood_bin, "test", "--help"], None, env, timeout_s)
         if rc_test != 0:
             raise RuntimeError(
@@ -181,6 +212,7 @@ def probe_compiler(
         test_help = f"{out_test}\n{err_test}"
         has_vm_test = "--engine" in test_help and "vm" in test_help.lower()
         has_native_test = "--engine" in test_help and "native" in test_help.lower()
+        has_test_timeout = "--timeout" in test_help
 
     return CliCapabilities(
         version_line=version_line,
@@ -193,7 +225,56 @@ def probe_compiler(
         has_verify=has_verify,
         has_rewrite=has_rewrite,
         supports_frozen=supports_frozen,
+        has_json_global=has_json_global,
+        has_read_only_store=has_read_only_store,
+        has_all_errors=has_all_errors,
+        has_guide=has_guide,
+        has_map=has_map,
+        has_show=has_show,
+        has_test_timeout=has_test_timeout,
     )
+
+
+def extract_stdlib_from_compiler(
+    blood_bin: str = "blood",
+    *,
+    blood_version: str = "",
+    read_only_store: bool = False,
+    runner: CommandRunner = default_command_runner,
+    timeout_s: float = 20.0,
+) -> dict[str, Any]:
+    """Extract stdlib signatures from `blood map --sig 'std.*'` and `blood guide std`."""
+    from .diagnostics import strip_ansi
+
+    env = offline_blood_env()
+    prefix = [blood_bin, "--read-only-store"] if read_only_store else [blood_bin]
+    symbols: dict[str, str] = {}
+    rc_map, out_map, err_map = runner([*prefix, "map", "--sig", "std.*"], None, env, timeout_s)
+    if rc_map != 0:
+        raise RuntimeError(
+            f"failed to extract stdlib via `blood map --sig std.*` (exit={rc_map}): "
+            f"{strip_ansi(err_map or out_map).strip()}"
+        )
+    for raw_line in strip_ansi(out_map).splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or not line.startswith("std."):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) == 2:
+            symbols[parts[0].rstrip(":")] = parts[1].strip()
+    rc_guide, out_guide, err_guide = runner([*prefix, "guide", "std"], None, env, timeout_s)
+    if rc_guide != 0:
+        raise RuntimeError(
+            f"failed to extract stdlib guide via `blood guide std` (exit={rc_guide}): "
+            f"{strip_ansi(err_guide or out_guide).strip()}"
+        )
+    guide_excerpt = strip_ansi(out_guide).strip()[:4000]
+    return {
+        "blood_version": blood_version,
+        "source": "compiler_introspection",
+        "symbols": symbols,
+        "guide_std_excerpt": guide_excerpt,
+    }
 
 
 def extract_blood_snippets(markdown: str) -> tuple[str, ...]:
@@ -493,7 +574,11 @@ def diff_packs(old_pack: ToolchainPack, new_pack: ToolchainPack) -> PackDiffRepo
     """Compute CLI flag, stdlib symbol, and snippet compatibility deltas between two packs."""
     old_caps = old_pack.capabilities.to_dict()
     new_caps = new_pack.capabilities.to_dict()
-    flag_keys = sorted(k for k, v in new_caps.items() if isinstance(v, bool))
+    flag_keys = sorted(
+        k
+        for k in set(old_caps) | set(new_caps)
+        if isinstance(new_caps.get(k, old_caps.get(k)), bool)
+    )
     added_flags = tuple(k for k in flag_keys if new_caps.get(k) and not old_caps.get(k))
     removed_flags = tuple(k for k in flag_keys if old_caps.get(k) and not new_caps.get(k))
 

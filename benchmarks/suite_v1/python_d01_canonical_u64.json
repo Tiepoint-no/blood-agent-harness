@@ -1,0 +1,24 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "solution.py": "def parse_canon(raw: str) -> int:\n    return int(raw)\n",
+    "test_solution.py": "import pytest\nfrom solution import parse_canon\ndef test_d01():\n    assert parse_canon(\"0\") == 0\n    with pytest.raises(ValueError, match=\"noncanon\"):\n        parse_canon(\"007\")\n"
+  },
+  "blood_version": "",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "solution.py"
+  ],
+  "language": "python",
+  "prompt": "Parse an unsigned base-10 integer, rejecting empty strings, signs, whitespace, and leading zeros (except single `0`).",
+  "protected_files": [
+    "test_solution.py"
+  ],
+  "reference_files": {
+    "solution.py": "def parse_canon(raw: str) -> int:\n    if not raw.isdigit() or not raw.isascii():\n        raise ValueError(\"bad\")\n    val = int(raw)\n    if str(val) != raw:\n        raise ValueError(\"noncanon\")\n    return val\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "python_d01_canonical_u64",
+  "title": "[Python] Canonical unsigned integer parsing"
+}

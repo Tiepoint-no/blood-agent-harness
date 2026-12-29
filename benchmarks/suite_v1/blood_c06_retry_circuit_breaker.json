@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"task_c06_retry_circuit_breaker\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "state.blood": "namespace task_c06_retry_circuit_breaker\n\npriv struct Refused { reason: str }\n\npriv fn next_attempt(failures: u64, max_failures: u64) -> u64 fails { Refused } {\n    failures + 1\n}\n",
+    "state_tests.blood": "namespace task_c06_retry_circuit_breaker\n\n@test\nfn checks_c06_retry_circuit_breaker() {\n    assert (try next_attempt(3, 3)) is .Err(Refused { reason: \"circuit_open\" })\n    assert (try next_attempt(2, 3)) is .Ok(3)\n}\n"
+  },
+  "blood_version": "0.0.25",
+  "category": "C_state_verify",
+  "editable_files": [
+    "state.blood"
+  ],
+  "language": "blood",
+  "prompt": "Fail with `circuit_open` once `failures >= max_failures` (with `max_failures > 0`).",
+  "protected_files": [
+    "package.blood",
+    "state_tests.blood"
+  ],
+  "reference_files": {
+    "state.blood": "namespace task_c06_retry_circuit_breaker\n\npriv struct Refused { reason: str }\n\npriv fn next_attempt(failures: u64, max_failures: u64) -> u64 fails { Refused } {\n    if max_failures == 0 || failures >= max_failures { fail Refused { reason: \"circuit_open\" } }\n    failures + 1\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_c06_retry_circuit_breaker",
+  "title": "Stop after max consecutive failures"
+}

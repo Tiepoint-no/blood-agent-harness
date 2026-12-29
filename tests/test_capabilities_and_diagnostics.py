@@ -138,3 +138,44 @@ def test_parse_diagnostics_handles_json_and_text_with_hints(tmp_path: Path) -> N
     compressed = compress_diagnostics(diags_text, workspace=tmp_path, context_radius=1)
     assert "demo.blood:3:13" in compressed
     assert ">    3 |     let y = Some(x)" in compressed
+
+
+def test_diagnostics_strip_telemetry_dedup_lint_and_detect_infra_errors() -> None:
+    from blood_agent_harness.diagnostics import is_infrastructure_failure
+
+    noisy = json.dumps(
+        {
+            "work": {"ms": 12},
+            "causes": ["a"],
+            "answers": [1, 2],
+            "head": "abc",
+            "roots": ["."],
+            "diagnostics": [
+                {
+                    "file": "a.blood",
+                    "line": 4,
+                    "col": 5,
+                    "code": "L001",
+                    "message": "\x1b[31munexpected `let mut` binding\x1b[0m",
+                },
+                {
+                    "file": "a.blood",
+                    "line": 4,
+                    "col": 5,
+                    "code": "L001",
+                    "message": "unexpected `let mut` binding",
+                },
+            ],
+        }
+    )
+    parsed = parse_diagnostics(noisy, "")
+    assert len(parsed) == 1
+    assert parsed[0].message == "unexpected `let mut` binding"
+    assert "mutable by default" in parsed[0].hint
+
+    vm_hint = parse_diagnostics("", "a.blood:9:1: error: std.tape requires vm engine\n")
+    assert "--engine vm" in vm_hint[0].hint
+
+    assert is_infrastructure_failure(127, "", "executable not found: blood") is True
+    assert is_infrastructure_failure(1, "", "error: could not start clang") is True
+    assert is_infrastructure_failure(1, "", "a.blood:2:1: error: type mismatch") is False

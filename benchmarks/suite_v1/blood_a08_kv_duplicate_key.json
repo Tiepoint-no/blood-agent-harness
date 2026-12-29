@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"task_a08_kv_duplicate_key\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "solver.blood": "namespace task_a08_kv_duplicate_key\n\npriv struct Refused { reason: str }\n\npriv fn count_unique_kv(lines: Vec<str>) -> u64 fails { Refused } {\n    lines.len()\n}\n",
+    "solver_tests.blood": "namespace task_a08_kv_duplicate_key\n\n@test\nfn checks_a08_kv_duplicate_key() {\n    assert (try count_unique_kv([\"a=1\", \"a=2\"])) is .Err(Refused { reason: \"duplicate\" })\n    assert (try count_unique_kv([\"a=1\", \"b=2\"])) is .Ok(2)\n}\n"
+  },
+  "blood_version": "0.0.25",
+  "category": "A_parsers",
+  "editable_files": [
+    "solver.blood"
+  ],
+  "language": "blood",
+  "prompt": "Parse `k=v` lines and fail on missing `=`, empty key, or duplicate key.",
+  "protected_files": [
+    "package.blood",
+    "solver_tests.blood"
+  ],
+  "reference_files": {
+    "solver.blood": "namespace task_a08_kv_duplicate_key\n\npriv struct Refused { reason: str }\n\npriv fn count_unique_kv(lines: Vec<str>) -> u64 fails { Refused } {\n    let seen = Set.new<str>()\n    for line in lines {\n        let parts = line.split(\"=\")\n        if parts.len() != 2 || parts[0].is_empty() { fail Refused { reason: \"syntax\" } }\n        if !seen.insert(parts[0].clone()) { fail Refused { reason: \"duplicate\" } }\n    }\n    lines.len()\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_a08_kv_duplicate_key",
+  "title": "Reject duplicate keys in key=value lines"
+}

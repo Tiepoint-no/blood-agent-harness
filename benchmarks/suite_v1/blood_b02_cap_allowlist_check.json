@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "effects.blood": "namespace task_b02_cap_allowlist_check\n\npriv struct Refused { reason: str }\n\npriv fn check_caps(allowed: Vec<str>, requested: Vec<str>) -> bool fails { Refused } {\n    true\n}\n",
+    "effects_tests.blood": "namespace task_b02_cap_allowlist_check\n\n@test\nfn checks_b02_cap_allowlist_check() {\n    assert (try check_caps([\".Stdio\"], [\".Net\"])) is .Err(Refused { reason: \"cap_denied\" })\n    assert (try check_caps([\".Stdio\"], [\".Stdio\"])) is .Ok(true)\n}\n",
+    "package.blood": "Package {\n    name: \"task_b02_cap_allowlist_check\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n"
+  },
+  "blood_version": "0.0.25",
+  "category": "B_effects_caps",
+  "editable_files": [
+    "effects.blood"
+  ],
+  "language": "blood",
+  "prompt": "Fail if any requested cap is absent from allowed caps (pure check, caps: []).",
+  "protected_files": [
+    "package.blood",
+    "effects_tests.blood"
+  ],
+  "reference_files": {
+    "effects.blood": "namespace task_b02_cap_allowlist_check\n\npriv struct Refused { reason: str }\n\npriv fn check_caps(allowed: Vec<str>, requested: Vec<str>) -> bool fails { Refused } {\n    let ok_set = Set.new<str>()\n    for a in allowed { ok_set.insert(a.clone()) }\n    for r in requested {\n        if !ok_set.contains(r) { fail Refused { reason: \"cap_denied\" } }\n    }\n    true\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_b02_cap_allowlist_check",
+  "title": "Enforce capability subset check"
+}

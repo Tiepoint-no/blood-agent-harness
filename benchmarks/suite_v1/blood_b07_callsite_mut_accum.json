@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "effects.blood": "namespace task_b07_callsite_mut_accum\n\npriv struct Refused { reason: str }\n\npriv fn collect_tags(raw: Vec<str>) -> Vec<str> fails { Refused } {\n    []\n}\n",
+    "effects_tests.blood": "namespace task_b07_callsite_mut_accum\n\n@test\nfn checks_b07_callsite_mut_accum() {\n    assert (try collect_tags([\" A \", \"\"])) is .Err(Refused { reason: \"blank\" })\n    assert (try collect_tags([\" A \", \"B\"])) is .Ok([\"a\", \"b\"])\n}\n",
+    "package.blood": "Package {\n    name: \"task_b07_callsite_mut_accum\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n"
+  },
+  "blood_version": "0.0.25",
+  "category": "B_effects_caps",
+  "editable_files": [
+    "effects.blood"
+  ],
+  "language": "blood",
+  "prompt": "Trim and ASCII-lowercase tags into a Vec<str>; fail Refused on blank tags.",
+  "protected_files": [
+    "package.blood",
+    "effects_tests.blood"
+  ],
+  "reference_files": {
+    "effects.blood": "namespace task_b07_callsite_mut_accum\n\npriv struct Refused { reason: str }\n\npriv fn collect_tags(raw: Vec<str>) -> Vec<str> fails { Refused } {\n    let out: Vec<str> = []\n    for t in raw {\n        let clean = std.text.ascii_lower_str(t.trim())\n        if clean.is_empty() { fail Refused { reason: \"blank\" } }\n        out.push(clean)\n    }\n    out\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_b07_callsite_mut_accum",
+  "title": "Normalize and validate non-blank tags"
+}

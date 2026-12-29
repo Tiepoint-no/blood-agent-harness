@@ -1,0 +1,24 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "src/lib.rs": "#![forbid(unsafe_code)]\npub fn check_reserve(free_b: u64, needed: u64, _floor_b: u64) -> Result<u64, &'static str> {\n    Ok(free_b.saturating_sub(needed))\n}\n",
+    "tests/parity.rs": "#[test]\nfn checks_d06() {\n    assert_eq!(check_reserve(100, 30, 80), Err(\"floor\"));\n    assert_eq!(check_reserve(100, 20, 80), Ok(80));\n}\n"
+  },
+  "blood_version": "",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "src/lib.rs"
+  ],
+  "language": "rust",
+  "prompt": "Reject allocation if free_bytes < floor or free_bytes - needed < floor; return remaining bytes. Keep `#![forbid(unsafe_code)]`.",
+  "protected_files": [
+    "tests/parity.rs"
+  ],
+  "reference_files": {
+    "src/lib.rs": "#![forbid(unsafe_code)]\npub fn check_reserve(free_b: u64, needed: u64, floor_b: u64) -> Result<u64, &'static str> {\n    if free_b < floor_b || needed > free_b - floor_b { return Err(\"floor\"); }\n    Ok(free_b - needed)\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "rust_d06_reserve_floor",
+  "title": "[Rust] Storage reserve floor admission"
+}

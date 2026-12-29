@@ -1,0 +1,24 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "solution.py": "def unique_count(items: list[str]) -> int:\n    return len(items)\n",
+    "test_solution.py": "import pytest\nfrom solution import unique_count\ndef test_d05():\n    assert unique_count([\"A\", \"b\"]) == 2\n    with pytest.raises(ValueError):\n        unique_count([\"A\", \"a\"])\n"
+  },
+  "blood_version": "",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "solution.py"
+  ],
+  "language": "python",
+  "prompt": "Reject duplicate entries ignoring ASCII case; return count on success.",
+  "protected_files": [
+    "test_solution.py"
+  ],
+  "reference_files": {
+    "solution.py": "def unique_count(items: list[str]) -> int:\n    seen: set[str] = set()\n    for x in items:\n        k = x.lower()\n        if k in seen: raise ValueError(\"dup\")\n        seen.add(k)\n    return len(items)\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "python_d05_case_dedup",
+  "title": "[Python] ASCII case-insensitive duplicate rejection"
+}

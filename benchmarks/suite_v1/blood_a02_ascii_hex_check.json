@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"task_a02_ascii_hex_check\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "solver.blood": "namespace task_a02_ascii_hex_check\n\npriv struct Refused { reason: str }\n\npriv fn validate_hex64(text: str) -> bool fails { Refused } {\n    text.len() == 64\n}\n",
+    "solver_tests.blood": "namespace task_a02_ascii_hex_check\n\n@test\nfn checks_a02_ascii_hex_check() {\n    assert (try validate_hex64(\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\")) is .Ok(true)\n    assert (try validate_hex64(\"0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef\")) is .Err(Refused { reason: \"char\" })\n}\n"
+  },
+  "blood_version": "0.0.25",
+  "category": "A_parsers",
+  "editable_files": [
+    "solver.blood"
+  ],
+  "language": "blood",
+  "prompt": "Accept only 64 lowercase hexadecimal ASCII characters; reject uppercase or wrong length.",
+  "protected_files": [
+    "package.blood",
+    "solver_tests.blood"
+  ],
+  "reference_files": {
+    "solver.blood": "namespace task_a02_ascii_hex_check\n\npriv struct Refused { reason: str }\n\npriv fn validate_hex64(text: str) -> bool fails { Refused } {\n    if text.len() != 64 { fail Refused { reason: \"len\" } }\n    for i in 0..text.len() {\n        let b = text.byte(i)\n        let ok = (b >= 48 && b <= 57) || (b >= 97 && b <= 102)\n        if !ok { fail Refused { reason: \"char\" } }\n    }\n    true\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_a02_ascii_hex_check",
+  "title": "Lowercase 64-char SHA-256 hex validator"
+}

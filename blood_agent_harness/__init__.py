@@ -14,8 +14,10 @@ from .capabilities import (
 )
 from .diagnostics import (
     compress_diagnostics,
+    is_infrastructure_failure,
     load_diagnostics_map,
     parse_diagnostics,
+    strip_ansi,
 )
 from .models import (
     FAILURE_BUCKETS,
@@ -37,20 +39,23 @@ from .pack import (
     compile_skill_tiers,
     diff_packs,
     extract_blood_snippets,
+    extract_stdlib_from_compiler,
     load_pack,
     probe_compiler,
+    reject_flag_injection,
     upgrade_dry_run,
     verify_snippets,
 )
 from .runner import (
     BloodVerificationRunner,
+    CompilerLookupTool,
     ModelClient,
     OpenAICompatibleClient,
     RepairLoop,
     RepairOutcome,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "AttemptResult",
@@ -59,6 +64,7 @@ __all__ = [
     "BloodVerificationRunner",
     "CapabilityDiff",
     "CliCapabilities",
+    "CompilerLookupTool",
     "Diagnostic",
     "FAILURE_BUCKETS",
     "ModelClient",
@@ -81,12 +87,16 @@ __all__ = [
     "compress_diagnostics",
     "diff_packs",
     "extract_blood_snippets",
+    "extract_stdlib_from_compiler",
+    "is_infrastructure_failure",
     "load_diagnostics_map",
     "load_pack",
     "load_tasks",
     "parse_diagnostics",
     "parse_package_blood",
     "probe_compiler",
+    "reject_flag_injection",
+    "strip_ansi",
     "summarize_attempts",
     "upgrade_dry_run",
     "verify_snippets",

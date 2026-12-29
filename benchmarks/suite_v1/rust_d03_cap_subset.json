@@ -1,0 +1,24 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "src/lib.rs": "#![forbid(unsafe_code)]\npub fn verify_caps(_allowed: &[&str], _requested: &[&str]) -> Result<bool, &'static str> {\n    Ok(true)\n}\n",
+    "tests/parity.rs": "#[test]\nfn checks_d03() {\n    assert_eq!(verify_caps(&[\".Fs\"], &[\".Net\"]), Err(\"denied\"));\n    assert_eq!(verify_caps(&[\".Fs\"], &[\".Fs\"]), Ok(true));\n}\n"
+  },
+  "blood_version": "",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "src/lib.rs"
+  ],
+  "language": "rust",
+  "prompt": "Reject any requested capability that is not explicitly listed in `allowed`. Keep `#![forbid(unsafe_code)]`.",
+  "protected_files": [
+    "tests/parity.rs"
+  ],
+  "reference_files": {
+    "src/lib.rs": "#![forbid(unsafe_code)]\npub fn verify_caps(allowed: &[&str], requested: &[&str]) -> Result<bool, &'static str> {\n    for r in requested { if !allowed.contains(r) { return Err(\"denied\"); } }\n    Ok(true)\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "rust_d03_cap_subset",
+  "title": "[Rust] Capability allowlist verification"
+}

@@ -1,0 +1,24 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "solution.py": "def rollback_rev(rev: int, target: int) -> int:\n    return target\n",
+    "test_solution.py": "import pytest\nfrom solution import rollback_rev\ndef test_d04():\n    assert rollback_rev(4, 1) == 5\n    with pytest.raises(ValueError):\n        rollback_rev(4, 4)\n"
+  },
+  "blood_version": "",
+  "category": "D_cross_language_parity",
+  "editable_files": [
+    "solution.py"
+  ],
+  "language": "python",
+  "prompt": "Reject target >= rev; otherwise return rev + 1 so history stays monotonic.",
+  "protected_files": [
+    "test_solution.py"
+  ],
+  "reference_files": {
+    "solution.py": "def rollback_rev(rev: int, target: int) -> int:\n    if target < 0 or target >= rev: raise ValueError(\"invalid\")\n    return rev + 1\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "python_d04_monotonic_rollback",
+  "title": "[Python] Append-only rollback revision counter"
+}

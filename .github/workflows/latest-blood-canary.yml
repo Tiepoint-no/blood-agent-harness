@@ -1,0 +1,76 @@
+name: Latest Upstream Blood Canary
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    name: Check Latest anomalyco/blood Release Compatibility
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install blood-agent-harness
+        run: python -m pip install -e ".[dev]"
+      - name: Report latest upstream Blood tag vs committed packs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json, os, re, urllib.request
+          from pathlib import Path
+          from blood_agent_harness import load_pack
+
+          SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:[-+][A-Za-z0-9.-]+)?$")
+
+          def parse_ver(v: str) -> tuple[int, int, int] | None:
+              m = SEMVER_RE.match(v)
+              return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "blood-agent-harness-canary",
+          }
+          token = os.environ.get("GITHUB_TOKEN", "").strip()
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          req = urllib.request.Request(
+              "https://api.github.com/repos/anomalyco/blood/releases/latest",
+              headers=headers,
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              rel = json.loads(resp.read().decode("utf-8"))
+
+          raw_tag = str(rel.get("tag_name", "")).strip().lstrip("v")
+          safe_tag = re.sub(r"[\r\n\x00-\x1f]", "", raw_tag)
+          latest_tuple = parse_ver(safe_tag)
+          if latest_tuple is None:
+              raise SystemExit(f"Invalid upstream Blood release tag: {safe_tag!r}")
+
+          packs = sorted(p.name for p in Path("packs").glob("blood-*") if p.is_dir())
+          committed_versions: list[tuple[int, int, int]] = []
+          print(f"Latest upstream Blood release: {safe_tag}")
+          print(f"Committed packs: {packs}")
+          for name in packs:
+              p = load_pack(Path("packs") / name)
+              vt = parse_ver(p.blood_version)
+              if vt is not None:
+                  committed_versions.append(vt)
+              print(f"  - {name}: verified pack_sha256={p.pack_sha256[:12]}")
+
+          max_committed = max(committed_versions) if committed_versions else (0, 0, 0)
+          if latest_tuple > max_committed:
+              print(
+                  f"::warning::Upstream Blood {safe_tag} is newer than committed packs ({packs}). "
+                  "Run blood-harness pack-build --probe-compiler --extract-stdlib --verify-snippets."
+              )
+          PY

@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "package.blood": "Package {\n    name: \"task_a05_relative_path_guard\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.25\"\n    caps: []\n}\n",
+    "solver.blood": "namespace task_a05_relative_path_guard\n\npriv struct Refused { reason: str }\n\npriv fn check_rel_path(path: str) -> str fails { Refused } {\n    path.clone()\n}\n",
+    "solver_tests.blood": "namespace task_a05_relative_path_guard\n\n@test\nfn checks_a05_relative_path_guard() {\n    assert (try check_rel_path(\"../etc/passwd\")) is .Err(Refused { reason: \"segment\" })\n    assert (try check_rel_path(\"src/main.blood\")) is .Ok(\"src/main.blood\")\n}\n"
+  },
+  "blood_version": "0.0.25",
+  "category": "A_parsers",
+  "editable_files": [
+    "solver.blood"
+  ],
+  "language": "blood",
+  "prompt": "Reject empty paths, leading '/', backslashes, or '..' segments.",
+  "protected_files": [
+    "package.blood",
+    "solver_tests.blood"
+  ],
+  "reference_files": {
+    "solver.blood": "namespace task_a05_relative_path_guard\n\npriv struct Refused { reason: str }\n\npriv fn check_rel_path(path: str) -> str fails { Refused } {\n    if path.is_empty() || path.starts_with(\"/\") || path.contains(\"\\\\\") { fail Refused { reason: \"unsafe\" } }\n    for seg in path.split(\"/\") {\n        if seg == \"..\" || seg == \".\" || seg.is_empty() { fail Refused { reason: \"segment\" } }\n    }\n    path.clone()\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_a05_relative_path_guard",
+  "title": "Reject absolute and parent-traversal paths"
+}
