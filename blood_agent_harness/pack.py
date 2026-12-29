@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -650,33 +651,60 @@ def upgrade_dry_run(
         return base_diff
 
     notes: list[str] = []
-    env = offline_blood_env()
-    if new_pack.capabilities.has_rewrite:
-        rc_rw, out_rw, err_rw = runner(
-            [
-                blood_bin,
-                "rewrite",
-                "--from",
-                old_pack.blood_version,
-                "--to",
-                new_pack.blood_version,
-            ],
+    with tempfile.TemporaryDirectory(prefix="blood_upgrade_canary_") as tmp:
+        tmp_path = Path(tmp)
+        staged = tmp_path / "ws"
+        cache_dir = tmp_path / "cache"
+        cache_dir.mkdir()
+        shutil.copytree(
             canary_workspace,
-            env,
-            timeout_s,
+            staged,
+            ignore=shutil.ignore_patterns(".git", ".blood", ".blood-cache", "target"),
         )
-        notes.append(f"rewrite exit={rc_rw}: {(out_rw or err_rw).strip()[:200]}")
+        pkg_path = staged / "package.blood"
+        if pkg_path.is_file():
+            pkg_text = pkg_path.read_text(encoding="utf-8")
+            bumped = re.sub(
+                r'(toolchain\s*:\s*")([^"]+)(")',
+                rf"\g<1>{new_pack.blood_version}\g<3>",
+                pkg_text,
+                count=1,
+            )
+            if bumped != pkg_text:
+                pkg_path.write_text(bumped, encoding="utf-8")
+                notes.append(
+                    f"staged copy bumped package.blood toolchain -> {new_pack.blood_version}"
+                )
 
-    cmd = [blood_bin]
-    if new_pack.capabilities.supports_frozen:
-        cmd.append("--frozen")
-    cmd.append("check")
-    rc_chk, out_chk, err_chk = runner(cmd, canary_workspace, env, timeout_s)
-    canary_passed = rc_chk == 0
-    if not canary_passed:
-        notes.append(f"canary check failed (exit={rc_chk}): {(err_chk or out_chk).strip()[:200]}")
-    else:
-        notes.append("canary check passed cleanly")
+        env = offline_blood_env(cache_dir)
+        if new_pack.capabilities.has_rewrite:
+            rc_rw, out_rw, err_rw = runner(
+                [
+                    blood_bin,
+                    "rewrite",
+                    "--from",
+                    old_pack.blood_version,
+                    "--to",
+                    new_pack.blood_version,
+                ],
+                staged,
+                env,
+                timeout_s,
+            )
+            notes.append(f"rewrite exit={rc_rw}: {(out_rw or err_rw).strip()[:200]}")
+
+        cmd = [blood_bin]
+        if new_pack.capabilities.supports_frozen:
+            cmd.append("--frozen")
+        cmd.append("check")
+        rc_chk, out_chk, err_chk = runner(cmd, staged, env, timeout_s)
+        canary_passed = rc_chk == 0
+        if not canary_passed:
+            notes.append(
+                f"canary check failed (exit={rc_chk}): {(err_chk or out_chk).strip()[:200]}"
+            )
+        else:
+            notes.append("canary check passed cleanly")
 
     return PackDiffReport(
         from_version=base_diff.from_version,
