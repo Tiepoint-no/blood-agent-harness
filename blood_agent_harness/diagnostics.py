@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +20,7 @@ DEFAULT_DIAGNOSTICS_MAP: tuple[dict[str, str], ...] = (
         "pattern": r"\b(?:Some|None|Ok|Err)\s*\(|\bNone\b",
         "code": "BLOOD_SYNTAX_ENUM_DOT",
         "hint": (
-            "Blood enum variants require a leading dot: "
-            "`.Some(x)`, `.None`, `.Ok(x)`, `.Err(e)`."
+            "Blood enum variants require a leading dot: `.Some(x)`, `.None`, `.Ok(x)`, `.Err(e)`."
         ),
     },
     {
@@ -64,6 +64,16 @@ _TEXT_DIAG_RE = re.compile(
 )
 
 
+def _safe_int(value: Any, default: int = 0) -> int:
+    if type(value) is bool or value is None:
+        return default
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return default
+
+
 def load_diagnostics_map(path: Path | None) -> tuple[dict[str, str], ...]:
     """Load error-pattern -> hint mappings from JSON, falling back to defaults."""
     if path is None or not path.is_file():
@@ -89,7 +99,7 @@ def _match_hint(
     message: str,
     code: str,
     source_line: str,
-    diagnostics_map: tuple[dict[str, str], ...],
+    diagnostics_map: Sequence[Mapping[str, str]],
 ) -> str:
     combined = f"{code} {message} {source_line}"
     for rule in diagnostics_map:
@@ -103,7 +113,7 @@ def _match_hint(
 
 def _parse_json_diagnostics(
     raw_text: str,
-    diagnostics_map: tuple[dict[str, str], ...],
+    diagnostics_map: Sequence[Mapping[str, str]],
 ) -> list[Diagnostic] | None:
     stripped = raw_text.strip()
     if not stripped or stripped[0] not in "[{":
@@ -117,21 +127,34 @@ def _parse_json_diagnostics(
     if isinstance(parsed, list):
         items = [x for x in parsed if isinstance(x, dict)]
     elif isinstance(parsed, dict):
-        nested = parsed.get("diagnostics") or parsed.get("errors") or parsed.get("findings")
-        if isinstance(nested, list):
+        nested = None
+        for key in ("diagnostics", "errors", "findings"):
+            if isinstance(parsed.get(key), list):
+                nested = parsed[key]
+                break
+        if nested is not None:
             items = [x for x in nested if isinstance(x, dict)]
         elif "message" in parsed:
             items = [parsed]
         else:
-            return []
+            return None
     else:
         return None
 
     results: list[Diagnostic] = []
     for entry in items:
         file_name = str(entry.get("file") or entry.get("path") or "<unknown>")
-        line = int(entry.get("line") or entry.get("span", {}).get("line") or 0)
-        col = int(entry.get("column") or entry.get("col") or entry.get("span", {}).get("col") or 0)
+        span = entry.get("span")
+        span_dict = span if isinstance(span, dict) else {}
+        line = _safe_int(
+            entry.get("line") if entry.get("line") is not None else span_dict.get("line")
+        )
+        col_raw = entry.get("column")
+        if col_raw is None:
+            col_raw = entry.get("col")
+        if col_raw is None:
+            col_raw = span_dict.get("col")
+        col = _safe_int(col_raw)
         severity = str(entry.get("severity") or entry.get("level") or "error").lower()
         code = str(entry.get("code") or entry.get("id") or "")
         message = str(entry.get("message") or "").strip()
@@ -159,12 +182,12 @@ def parse_diagnostics(
     stderr: str,
     *,
     workspace: Path | None = None,
-    diagnostics_map: tuple[dict[str, str], ...] = DEFAULT_DIAGNOSTICS_MAP,
+    diagnostics_map: Sequence[Mapping[str, str]] = DEFAULT_DIAGNOSTICS_MAP,
 ) -> tuple[Diagnostic, ...]:
     """Parse JSON or text diagnostics from Blood CLI output."""
     for stream in (stdout, stderr):
         parsed_json = _parse_json_diagnostics(stream, diagnostics_map)
-        if parsed_json is not None:
+        if parsed_json:
             return tuple(parsed_json)
 
     found: list[Diagnostic] = []

@@ -1,9 +1,11 @@
-"""Integrity-gated benchmark loader, R3 gate, and 4-bucket scorer."""
+"""Integrity-gated benchmark loader, baseline/reference gate, and 4-bucket scorer."""
 
 from __future__ import annotations
 
 import json
+import re
 import tempfile
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -11,10 +13,12 @@ from typing import Any
 from .models import AttemptResult, BenchmarkTask
 from .runner import BloodVerificationRunner, snapshot_file_hashes
 
+_SAFE_TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
 
 @dataclass(frozen=True)
 class TaskIntegrityResult:
-    """R3 pre-flight proof: untouched baseline MUST fail and known reference MUST pass."""
+    """Pre-flight proof: untouched baseline MUST fail and known reference MUST pass."""
 
     task_id: str
     baseline_failed: bool
@@ -46,14 +50,24 @@ class BenchmarkSummary:
         return asdict(self)
 
 
+def _require_str_list(raw: dict[str, Any], field: str, task_path: Path) -> tuple[str, ...]:
+    val = raw.get(field, [])
+    if not isinstance(val, list) or not all(isinstance(item, str) for item in val):
+        raise ValueError(f"{task_path}: {field!r} must be a JSON list of strings")
+    return tuple(val)
+
+
 def load_task(task_path: Path) -> BenchmarkTask:
     """Load and validate a single JSON benchmark task definition."""
     raw = json.loads(task_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{task_path}: task file must contain a JSON object")
     for required in ("task_id", "title", "category", "language", "blood_version", "prompt"):
-        if not raw.get(required):
-            raise ValueError(f"{task_path}: missing required field {required!r}")
+        if not isinstance(raw.get(required), str) or not raw[required].strip():
+            raise ValueError(f"{task_path}: missing required string field {required!r}")
+    task_id = raw["task_id"].strip()
+    if not _SAFE_TASK_ID_RE.match(task_id):
+        raise ValueError(f"{task_path}: invalid task_id {task_id!r}")
     for bool_field in ("requires_native", "requires_verify"):
         val = raw.get(bool_field, False)
         if type(val) is not bool:
@@ -65,15 +79,15 @@ def load_task(task_path: Path) -> BenchmarkTask:
     if not isinstance(reference_files, dict) or not reference_files:
         raise ValueError(f"{task_path}: reference_files must be a non-empty object")
     return BenchmarkTask(
-        task_id=str(raw["task_id"]),
-        title=str(raw["title"]),
-        category=str(raw["category"]),
-        language=str(raw["language"]),
-        blood_version=str(raw["blood_version"]),
-        prompt=str(raw["prompt"]),
-        editable_files=tuple(str(p) for p in raw.get("editable_files", [])),
-        protected_files=tuple(str(p) for p in raw.get("protected_files", [])),
-        allowed_caps=tuple(str(c) for c in raw.get("allowed_caps", [])),
+        task_id=task_id,
+        title=raw["title"],
+        category=raw["category"],
+        language=raw["language"],
+        blood_version=raw["blood_version"],
+        prompt=raw["prompt"],
+        editable_files=_require_str_list(raw, "editable_files", task_path),
+        protected_files=_require_str_list(raw, "protected_files", task_path),
+        allowed_caps=_require_str_list(raw, "allowed_caps", task_path),
         requires_native=bool(raw.get("requires_native", False)),
         requires_verify=bool(raw.get("requires_verify", False)),
         baseline_files={str(k): str(v) for k, v in baseline_files.items()},
@@ -96,7 +110,7 @@ def load_tasks(tasks_dir: Path) -> tuple[BenchmarkTask, ...]:
     return tuple(tasks)
 
 
-def _write_files(root: Path, files: dict[str, str]) -> None:
+def _write_files(root: Path, files: Mapping[str, str]) -> None:
     resolved_root = root.resolve()
     for rel, content in files.items():
         target = (root / rel).resolve()
@@ -109,8 +123,20 @@ def verify_task_integrity(
     task: BenchmarkTask,
     verifier: BloodVerificationRunner,
 ) -> TaskIntegrityResult:
-    """Enforce R3 gate: baseline MUST fail and reference MUST pass under protected-file locks."""
-    with tempfile.TemporaryDirectory(prefix="blood_r3_") as tmp:
+    """Enforce integrity gate: baseline MUST fail, reference MUST stay in scope and pass."""
+    out_of_scope = sorted(set(task.reference_files) - set(task.editable_files))
+    if out_of_scope:
+        return TaskIntegrityResult(
+            task_id=task.task_id,
+            baseline_failed=False,
+            reference_passed=False,
+            valid=False,
+            baseline_stage="",
+            reference_stage="reference_scope",
+            notes=f"INVALID: reference_files outside editable_files: {', '.join(out_of_scope)}",
+        )
+
+    with tempfile.TemporaryDirectory(prefix="blood_integrity_") as tmp:
         root = Path(tmp)
         _write_files(root, task.baseline_files)
         protected_hashes = snapshot_file_hashes(root, task.protected_files)

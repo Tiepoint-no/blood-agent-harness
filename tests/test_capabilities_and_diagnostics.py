@@ -55,6 +55,38 @@ def test_parse_package_blood_rejects_missing_required_fields() -> None:
         parse_package_blood('Package { name: "x" }')
 
 
+def test_parse_package_blood_blocks_comment_and_duplicate_bypasses() -> None:
+    comment_bypass = (
+        'Package { name: "x" version: "0.1.0" toolchain: "0.0.25" /* caps: [] */ caps: [.Net] }'
+    )
+    diff = check_capability_ceiling(
+        SAMPLE_PKG, comment_bypass, allowed_caps=[".Env", ".Fs", ".Stdio"]
+    )
+    assert not diff.passed
+    assert diff.violated_caps == (".Net",)
+
+    tc_bypass = (
+        'Package { name: "x" version: "0.1.0" toolchain: "0.0.26" '
+        '/* toolchain: "0.0.25" */ caps: [] }'
+    )
+    diff_tc = check_capability_ceiling(
+        SAMPLE_PKG, tc_bypass, allowed_caps=[".Env", ".Fs", ".Stdio"]
+    )
+    assert not diff_tc.passed
+    assert diff_tc.toolchain_changed is True
+
+    bracket_comment = (
+        'Package { name: "x" version: "0.1.0" toolchain: "0.0.25" caps: [ /* ] */ .Net ] }'
+    )
+    diff_br = check_capability_ceiling(SAMPLE_PKG, bracket_comment, allowed_caps=[])
+    assert not diff_br.passed
+    assert diff_br.violated_caps == (".Net",)
+
+    dup_caps = 'Package { name: "x" version: "0.1.0" toolchain: "0.0.25" caps: [] caps: [.Net] }'
+    with pytest.raises(ValueError, match="duplicate caps"):
+        parse_package_blood(dup_caps)
+
+
 def test_parse_diagnostics_handles_json_and_text_with_hints(tmp_path: Path) -> None:
     src = tmp_path / "demo.blood"
     src.write_text(
@@ -80,6 +112,22 @@ def test_parse_diagnostics_handles_json_and_text_with_hints(tmp_path: Path) -> N
     assert len(diags_json) == 1
     assert diags_json[0].code == "E101"
     assert "call-site `mut name`" in diags_json[0].hint
+
+    # Non-diagnostic JSON on stdout falls through to stderr text diagnostics
+    fallback = parse_diagnostics(
+        '{"status": "failed"}',
+        "demo.blood:3:13: error[E202]: unresolved `Some`\n",
+        workspace=tmp_path,
+    )
+    assert len(fallback) == 1
+    assert fallback[0].code == "E202"
+
+    # Explicit null span and non-numeric line do not crash
+    null_span = json.dumps(
+        {"diagnostics": [{"file": "demo.blood", "span": None, "line": "?", "message": "oops"}]}
+    )
+    diags_null = parse_diagnostics(null_span, "", workspace=tmp_path)
+    assert len(diags_null) == 1 and diags_null[0].line == 0
 
     text_stderr = "demo.blood:3:13: error[E202]: unresolved identifier `Some`\n"
     diags_text = parse_diagnostics("", text_stderr, workspace=tmp_path)

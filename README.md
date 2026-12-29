@@ -24,7 +24,7 @@ Fine-tuning model weights on a moving pre-alpha language causes rapid syntax rot
   - Self-testing prompt rule: `blood-harness pack-build --verify-snippets` fails closed if any Blood code snippet in a skill card stops compiling on a newer compiler.
 - **Layer 3 — Upgrade Dry-Runner & Benchmark Integrity Gate:**
   - `blood-harness pack-upgrade` diffs CLI flags, stdlib symbols, snippet checks, and optional canary `blood rewrite` + `blood check` results between versions.
-  - `blood-harness check-tasks` enforces the R3 gate before any model sees a task: **untouched baseline must fail** and **known reference must pass**.
+  - `blood-harness check-tasks` enforces the pre-flight integrity gate before any model sees a task: **untouched baseline must fail** and **known reference must pass**.
 
 ## Quickstart
 

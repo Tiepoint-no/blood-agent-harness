@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -23,12 +24,20 @@ from .pack import (
 from .runner import BloodVerificationRunner, OpenAICompatibleClient, RepairLoop
 
 
-def _cmd_pack_build(args: argparse.Namespace) -> dict[str, Any]:
+def _resolve_binary_path(bin_arg: str) -> Path | None:
+    candidate = Path(bin_arg)
+    if candidate.is_file():
+        return candidate
+    found = shutil.which(bin_arg)
+    return Path(found) if found else None
+
+
+def _cmd_pack_build(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     if args.probe_compiler:
         caps = probe_compiler(args.blood_bin)
         blood_version = args.version or caps.semver
-        compiler_path = Path(args.blood_bin)
-        compiler_sha = sha256_file(compiler_path) if compiler_path.is_file() else ""
+        resolved = _resolve_binary_path(args.blood_bin)
+        compiler_sha = sha256_file(resolved) if resolved else ""
     else:
         if not args.version:
             raise ValueError("--version is required when --probe-compiler is not set")
@@ -67,10 +76,10 @@ def _cmd_pack_build(args: argparse.Namespace) -> dict[str, Any]:
         verify_with_compiler=args.verify_snippets,
         blood_bin=args.blood_bin,
     )
-    return pack.to_manifest_dict()
+    return 0, pack.to_manifest_dict()
 
 
-def _cmd_pack_upgrade(args: argparse.Namespace) -> dict[str, Any]:
+def _cmd_pack_upgrade(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     old_pack = load_pack(Path(args.from_pack))
     new_pack = load_pack(Path(args.to_pack))
     report = upgrade_dry_run(
@@ -79,10 +88,11 @@ def _cmd_pack_upgrade(args: argparse.Namespace) -> dict[str, Any]:
         canary_workspace=Path(args.canary_workspace) if args.canary_workspace else None,
         blood_bin=args.blood_bin,
     )
-    return report.to_dict()
+    exit_code = 1 if report.canary_passed is False else 0
+    return exit_code, report.to_dict()
 
 
-def _cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
+def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     pack = load_pack(Path(args.pack))
     workspace = Path(args.workspace)
     pkg_path = workspace / "package.blood"
@@ -100,22 +110,23 @@ def _cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         run_native=args.native,
         run_verify=args.verify,
     )
-    return report.to_dict()
+    return (0 if report.passed else 1), report.to_dict()
 
 
-def _cmd_check_tasks(args: argparse.Namespace) -> dict[str, Any]:
+def _cmd_check_tasks(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     pack = load_pack(Path(args.pack))
     tasks = load_tasks(Path(args.tasks_dir))
     verifier = BloodVerificationRunner(pack, blood_bin=args.blood_bin)
     results = [verify_task_integrity(task, verifier).to_dict() for task in tasks]
-    return {
+    all_valid = all(item["valid"] for item in results)
+    return (0 if all_valid else 1), {
         "tasks_checked": len(results),
-        "all_valid": all(item["valid"] for item in results),
+        "all_valid": all_valid,
         "results": results,
     }
 
 
-def _cmd_run_eval(args: argparse.Namespace) -> dict[str, Any]:
+def _cmd_run_eval(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     pack = load_pack(Path(args.pack))
     tasks = load_tasks(Path(args.tasks_dir))
     verifier = BloodVerificationRunner(
@@ -160,7 +171,7 @@ def _cmd_run_eval(args: argparse.Namespace) -> dict[str, Any]:
     }
     if args.out:
         atomic_write_text(Path(args.out), json.dumps(result, indent=2, sort_keys=True) + "\n")
-    return result
+    return 0, result
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -201,7 +212,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--blood-bin", default="blood")
     p_ver.add_argument("--timeout-s", type=float, default=30.0)
 
-    p_chk = sub.add_parser("check-tasks", help="Enforce R3 baseline-fails/reference-passes gate.")
+    p_chk = sub.add_parser(
+        "check-tasks", help="Enforce baseline-fails / reference-passes integrity gate."
+    )
     p_chk.add_argument("--pack", required=True)
     p_chk.add_argument("--tasks-dir", required=True)
     p_chk.add_argument("--blood-bin", default="blood")
@@ -234,9 +247,9 @@ def main(argv: list[str] | None = None) -> int:
         "check-tasks": _cmd_check_tasks,
         "run-eval": _cmd_run_eval,
     }
-    result = handlers[args.command](args)
+    exit_code, result = handlers[args.command](args)
     print(json.dumps(result, indent=2, sort_keys=True))
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":  # pragma: no cover

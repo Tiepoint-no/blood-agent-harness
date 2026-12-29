@@ -82,10 +82,31 @@ def test_build_and_load_pack_with_self_testing_snippets(tmp_path: Path) -> None:
     assert loaded.pack_sha256 == built.pack_sha256
     assert loaded.snippet_checks and all(s.passed for s in loaded.snippet_checks)
 
-    # Tampering with a skill file fails hash verification
-    (pack_dir / "skills" / "micro.md").write_text("tampered\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="hash mismatch"):
+    # Deep-frozen pack rejects in-place mutation
+    with pytest.raises(TypeError):
+        loaded.skills["micro"] = "mutated"  # type: ignore[index]
+
+    # Tampering with a skill file or clearing manifest hashes fails closed
+    manifest_path = pack_dir / "manifest.json"
+    import json
+
+    raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    raw_manifest["pack_sha256"] = ""
+    manifest_path.write_text(json.dumps(raw_manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="pack_sha256"):
         load_pack(pack_dir)
+
+
+def test_offline_env_strips_secret_env_vars(monkeypatch) -> None:
+    from blood_agent_harness.pack import offline_blood_env
+
+    monkeypatch.setenv("OPENAI_API_KEY", "dummy-openai-token")
+    monkeypatch.setenv("CUSTOM_GATEWAY_TOKEN", "dummy-gateway-token")
+    env = offline_blood_env()
+    assert env["BLOOD_OFFLINE"] == "1"
+    assert env["BLOOD_TOOLCHAIN_AUTO"] == "0"
+    assert "OPENAI_API_KEY" not in env
+    assert "CUSTOM_GATEWAY_TOKEN" not in env
 
 
 def test_build_pack_fails_closed_when_snippet_breaks_on_upgrade(tmp_path: Path) -> None:

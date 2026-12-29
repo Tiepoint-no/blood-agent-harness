@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from types import MappingProxyType
 from typing import Any
 
 FAILURE_BUCKETS: frozenset[str] = frozenset(
@@ -20,6 +22,28 @@ SKILL_TIERS: dict[str, int] = {
     "compact": 1200,
     "full": 3000,
 }
+
+
+def freeze_value(value: Any) -> Any:
+    """Recursively freeze dicts/lists into MappingProxyType/tuples."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({str(k): freeze_value(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return tuple(freeze_value(item) for item in value)
+    if isinstance(value, tuple):
+        return tuple(freeze_value(item) for item in value)
+    return value
+
+
+def unfreeze_value(value: Any) -> Any:
+    """Convert frozen MappingProxyType/tuple trees back into JSON-serializable dicts/lists."""
+    if isinstance(value, Mapping):
+        return {str(k): unfreeze_value(v) for k, v in value.items()}
+    if isinstance(value, tuple):
+        return [unfreeze_value(item) for item in value]
+    if isinstance(value, list):
+        return [unfreeze_value(item) for item in value]
+    return value
 
 
 @dataclass(frozen=True)
@@ -201,11 +225,14 @@ class TrajectoryRecord:
     pack_sha256: str
     model: str
     turn: int
-    candidate_files: dict[str, str]
+    candidate_files: Mapping[str, str]
     failure_bucket: str
     diagnostics: tuple[Diagnostic, ...]
     passed: bool
     latency_ms: float
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "candidate_files", freeze_value(dict(self.candidate_files)))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -214,7 +241,7 @@ class TrajectoryRecord:
             "pack_sha256": self.pack_sha256,
             "model": self.model,
             "turn": self.turn,
-            "candidate_files": dict(self.candidate_files),
+            "candidate_files": unfreeze_value(self.candidate_files),
             "failure_bucket": self.failure_bucket,
             "diagnostics": [d.to_dict() for d in self.diagnostics],
             "passed": self.passed,
@@ -244,12 +271,25 @@ class ToolchainPack:
     compiler_sha256: str
     pack_sha256: str
     capabilities: CliCapabilities
-    skills: dict[str, str]
-    skill_sha256: dict[str, str]
-    skill_token_estimates: dict[str, int]
-    stdlib_index: dict[str, Any]
-    diagnostics_map: tuple[dict[str, str], ...]
+    skills: Mapping[str, str]
+    skill_sha256: Mapping[str, str]
+    skill_token_estimates: Mapping[str, int]
+    stdlib_index: Mapping[str, Any]
+    diagnostics_map: tuple[Mapping[str, str], ...]
     snippet_checks: tuple[SnippetCheckResult, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "skills", freeze_value(dict(self.skills)))
+        object.__setattr__(self, "skill_sha256", freeze_value(dict(self.skill_sha256)))
+        object.__setattr__(
+            self, "skill_token_estimates", freeze_value(dict(self.skill_token_estimates))
+        )
+        object.__setattr__(self, "stdlib_index", freeze_value(self.stdlib_index))
+        object.__setattr__(
+            self,
+            "diagnostics_map",
+            tuple(freeze_value(dict(entry)) for entry in self.diagnostics_map),
+        )
 
     def skill_for_tier(self, tier: str) -> str:
         normalized = tier.strip().lower()
@@ -264,8 +304,8 @@ class ToolchainPack:
             "compiler_sha256": self.compiler_sha256,
             "pack_sha256": self.pack_sha256,
             "capabilities": self.capabilities.to_dict(),
-            "skill_sha256": dict(self.skill_sha256),
-            "skill_token_estimates": dict(self.skill_token_estimates),
+            "skill_sha256": unfreeze_value(self.skill_sha256),
+            "skill_token_estimates": unfreeze_value(self.skill_token_estimates),
             "snippet_checks": [s.to_dict() for s in self.snippet_checks],
         }
 
@@ -315,8 +355,12 @@ class BenchmarkTask:
     allowed_caps: tuple[str, ...]
     requires_native: bool
     requires_verify: bool
-    baseline_files: dict[str, str]
-    reference_files: dict[str, str]
+    baseline_files: Mapping[str, str]
+    reference_files: Mapping[str, str]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "baseline_files", freeze_value(dict(self.baseline_files)))
+        object.__setattr__(self, "reference_files", freeze_value(dict(self.reference_files)))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -331,6 +375,6 @@ class BenchmarkTask:
             "allowed_caps": list(self.allowed_caps),
             "requires_native": self.requires_native,
             "requires_verify": self.requires_verify,
-            "baseline_files": dict(self.baseline_files),
-            "reference_files": dict(self.reference_files),
+            "baseline_files": unfreeze_value(self.baseline_files),
+            "reference_files": unfreeze_value(self.reference_files),
         }

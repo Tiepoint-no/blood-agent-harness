@@ -11,7 +11,6 @@ from .models import CapabilityDiff
 _STRING_FIELD_RE = re.compile(r'\b(name|version|toolchain|entry)\s*:\s*"([^"]*)"')
 _CAPS_BLOCK_RE = re.compile(r"\bcaps\s*:\s*\[([^\]]*)\]", re.DOTALL)
 _CAP_TOKEN_RE = re.compile(r"\.[A-Za-z_][A-Za-z0-9_]*")
-_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
 
 
 @dataclass(frozen=True)
@@ -25,23 +24,84 @@ class PackageManifest:
     entry: str = ""
 
 
+def _strip_comments_preserve_strings(text: str) -> str:
+    """Strip // and /* ... */ comments without corrupting quoted string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_string = False
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            closed = False
+            while i + 1 < n:
+                if text[i] == "*" and text[i + 1] == "/":
+                    i += 2
+                    closed = True
+                    break
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            if not closed:
+                raise ValueError("package.blood contains an unterminated block comment")
+            out.append(" ")
+            continue
+        out.append(ch)
+        i += 1
+    if in_string:
+        raise ValueError("package.blood contains an unterminated string literal")
+    return "".join(out)
+
+
 def parse_package_blood(text: str) -> PackageManifest:
     """Parse Package { ... } metadata and capability list without executing code."""
-    stripped = _LINE_COMMENT_RE.sub("", text)
-    if "Package" not in stripped:
+    stripped = _strip_comments_preserve_strings(text)
+    if not re.search(r"\bPackage\s*\{", stripped):
         raise ValueError("package.blood does not contain a Package block")
-    fields = dict(_STRING_FIELD_RE.findall(stripped))
+
+    fields: dict[str, str] = {}
+    for key, val in _STRING_FIELD_RE.findall(stripped):
+        if key in fields:
+            raise ValueError(f"package.blood contains duplicate field: {key}")
+        fields[key] = val
+
     for required in ("name", "version", "toolchain"):
         if not fields.get(required):
             raise ValueError(f"package.blood missing required field: {required}")
-    caps_match = _CAPS_BLOCK_RE.search(stripped)
+
+    caps_matches = list(_CAPS_BLOCK_RE.finditer(stripped))
+    if len(caps_matches) > 1:
+        raise ValueError("package.blood contains duplicate caps block")
+
     caps: tuple[str, ...] = ()
-    if caps_match:
+    if caps_matches:
         seen: list[str] = []
-        for token in _CAP_TOKEN_RE.findall(caps_match.group(1)):
+        for token in _CAP_TOKEN_RE.findall(caps_matches[0].group(1)):
             if token not in seen:
                 seen.append(token)
         caps = tuple(seen)
+
     return PackageManifest(
         name=fields["name"],
         version=fields["version"],
@@ -67,33 +127,36 @@ def normalize_cap(cap: str) -> str:
 
 
 def check_capability_ceiling(
-    baseline_text: str,
+    baseline_text: str | None,
     candidate_text: str,
     allowed_caps: tuple[str, ...] | list[str] | None = None,
     *,
     allow_toolchain_change: bool = False,
 ) -> CapabilityDiff:
     """Verify candidate package.blood stays within the declared capability ceiling."""
-    base = parse_package_blood(baseline_text)
     cand = parse_package_blood(candidate_text)
+    base = parse_package_blood(baseline_text) if baseline_text is not None else None
 
     if allowed_caps is None:
-        allowed_set = frozenset(base.caps)
+        if base is None:
+            allowed_set: frozenset[str] = frozenset()
+        else:
+            allowed_set = frozenset(base.caps)
     else:
         allowed_set = frozenset(normalize_cap(c) for c in allowed_caps)
 
-    base_set = frozenset(base.caps)
+    base_set = frozenset(base.caps) if base is not None else frozenset()
     cand_set = frozenset(cand.caps)
 
     added = tuple(sorted(cand_set - base_set))
     removed = tuple(sorted(base_set - cand_set))
     violated = tuple(sorted(cand_set - allowed_set))
-    toolchain_changed = cand.toolchain != base.toolchain
+    toolchain_changed = (base is not None) and (cand.toolchain != base.toolchain)
 
     reasons: list[str] = []
     if violated:
         reasons.append(f"disallowed capabilities declared: {', '.join(violated)}")
-    if toolchain_changed and not allow_toolchain_change:
+    if toolchain_changed and not allow_toolchain_change and base is not None:
         reasons.append(f"toolchain pin changed unexpectedly: {base.toolchain} -> {cand.toolchain}")
 
     return CapabilityDiff(

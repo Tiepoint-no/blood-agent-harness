@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -20,11 +20,25 @@ from .models import (
     PackDiffReport,
     SnippetCheckResult,
     ToolchainPack,
+    unfreeze_value,
 )
 
 PACK_SCHEMA = "blood_toolchain_pack_v1"
 _SEMVER_RE = re.compile(r"\b(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)\b")
 _BLOOD_FENCE_RE = re.compile(r"```blood\s*\n(.*?)```", re.DOTALL)
+_SAFE_ENV_KEYS: tuple[str, ...] = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "USER",
+    "LANG",
+    "LC_ALL",
+    "TERM",
+    "CC",
+    "BLOOD_CC",
+)
 
 CommandRunner = Callable[[list[str], Path | None, dict[str, str], float], tuple[int, str, str]]
 
@@ -103,8 +117,12 @@ def default_command_runner(
 
 
 def offline_blood_env(cache_dir: Path | None = None) -> dict[str, str]:
-    """Construct a deterministic offline environment for Blood CLI execution."""
-    env = dict(os.environ)
+    """Construct a minimal, secret-free offline environment for Blood CLI execution."""
+    env: dict[str, str] = {}
+    for key in _SAFE_ENV_KEYS:
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
     env["BLOOD_TOOLCHAIN_AUTO"] = "0"
     env["BLOOD_OFFLINE"] = "1"
     if cache_dir is not None:
@@ -130,26 +148,51 @@ def probe_compiler(
         raise ValueError(f"could not parse Blood semver from version line: {version_line!r}")
     semver = match.group(1)
 
-    _, out_help, err_help = runner([blood_bin, "--help"], None, env, timeout_s)
+    rc_help, out_help, err_help = runner([blood_bin, "--help"], None, env, timeout_s)
+    if rc_help != 0:
+        raise RuntimeError(
+            f"failed to probe `blood --help` (exit={rc_help}): {err_help or out_help}"
+        )
     help_text = f"{out_help}\n{err_help}"
 
-    _, out_lint, err_lint = runner([blood_bin, "lint", "--help"], None, env, timeout_s)
-    lint_help = f"{out_lint}\n{err_lint}"
+    has_check = bool(re.search(r"\bcheck\b", help_text))
+    has_lint = bool(re.search(r"\blint\b", help_text))
+    has_verify = bool(re.search(r"\bverify\b", help_text))
+    has_rewrite = bool(re.search(r"\brewrite\b", help_text))
+    supports_frozen = "--frozen" in help_text
 
-    _, out_test, err_test = runner([blood_bin, "test", "--help"], None, env, timeout_s)
-    test_help = f"{out_test}\n{err_test}"
+    has_lint_json = False
+    if has_lint:
+        rc_lint, out_lint, err_lint = runner([blood_bin, "lint", "--help"], None, env, timeout_s)
+        if rc_lint != 0:
+            raise RuntimeError(
+                f"failed to probe `blood lint --help` (exit={rc_lint}): {err_lint or out_lint}"
+            )
+        has_lint_json = "--json" in f"{out_lint}\n{err_lint}"
+
+    has_vm_test = False
+    has_native_test = False
+    if re.search(r"\btest\b", help_text):
+        rc_test, out_test, err_test = runner([blood_bin, "test", "--help"], None, env, timeout_s)
+        if rc_test != 0:
+            raise RuntimeError(
+                f"failed to probe `blood test --help` (exit={rc_test}): {err_test or out_test}"
+            )
+        test_help = f"{out_test}\n{err_test}"
+        has_vm_test = "--engine" in test_help and "vm" in test_help.lower()
+        has_native_test = "--engine" in test_help and "native" in test_help.lower()
 
     return CliCapabilities(
         version_line=version_line,
         semver=semver,
-        has_check=bool(re.search(r"\bcheck\b", help_text)),
-        has_lint=bool(re.search(r"\blint\b", help_text)),
-        has_lint_json="--json" in lint_help,
-        has_vm_test="--engine" in test_help and "vm" in test_help.lower(),
-        has_native_test="--engine" in test_help and "native" in test_help.lower(),
-        has_verify=bool(re.search(r"\bverify\b", help_text)),
-        has_rewrite=bool(re.search(r"\brewrite\b", help_text)),
-        supports_frozen="--frozen" in help_text,
+        has_check=has_check,
+        has_lint=has_lint,
+        has_lint_json=has_lint_json,
+        has_vm_test=has_vm_test,
+        has_native_test=has_native_test,
+        has_verify=has_verify,
+        has_rewrite=has_rewrite,
+        supports_frozen=supports_frozen,
     )
 
 
@@ -169,7 +212,7 @@ def _wrap_snippet_if_needed(snippet: str) -> str:
 
 
 def verify_snippets(
-    skill_markdowns: dict[str, str],
+    skill_markdowns: Mapping[str, str],
     blood_version: str,
     *,
     blood_bin: str = "blood",
@@ -201,15 +244,10 @@ def verify_snippets(
                     cmd.append("--frozen")
                 cmd.append("check")
                 rc, out, err = runner(cmd, root, offline_blood_env(root / ".cache"), timeout_s)
-                msg = (
-                    ""
-                    if rc == 0
-                    else (
-                        (err or out).strip().splitlines()[0][:240]
-                        if (err or out).strip()
-                        else f"exit {rc}"
-                    )
+                first_err = (
+                    (err or out).strip().splitlines()[0][:240] if (err or out).strip() else ""
                 )
+                msg = "" if rc == 0 else (first_err or f"exit {rc}")
                 results.append(
                     SnippetCheckResult(
                         source_file=source_name,
@@ -260,9 +298,10 @@ def _compute_pack_sha256(
     blood_version: str,
     compiler_sha256: str,
     capabilities: CliCapabilities,
-    skills: dict[str, str],
-    stdlib_index: dict[str, Any],
-    diagnostics_map: tuple[dict[str, str], ...],
+    skills: Mapping[str, str],
+    stdlib_index: Mapping[str, Any],
+    diagnostics_map: Sequence[Mapping[str, str]],
+    snippet_checks: tuple[SnippetCheckResult, ...],
 ) -> str:
     canonical = json.dumps(
         {
@@ -270,9 +309,10 @@ def _compute_pack_sha256(
             "blood_version": blood_version,
             "compiler_sha256": compiler_sha256,
             "capabilities": capabilities.to_dict(),
-            "skills": skills,
-            "stdlib_index": stdlib_index,
-            "diagnostics_map": list(diagnostics_map),
+            "skills": unfreeze_value(skills),
+            "stdlib_index": unfreeze_value(stdlib_index),
+            "diagnostics_map": [unfreeze_value(item) for item in diagnostics_map],
+            "snippet_checks": [s.to_dict() for s in snippet_checks],
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -288,8 +328,8 @@ def build_pack(
     upstream_skill_md: str,
     pitfalls_md: str,
     exemplars_md: str = "",
-    stdlib_index: dict[str, Any] | None = None,
-    diagnostics_map: tuple[dict[str, str], ...] = DEFAULT_DIAGNOSTICS_MAP,
+    stdlib_index: Mapping[str, Any] | None = None,
+    diagnostics_map: Sequence[Mapping[str, str]] = DEFAULT_DIAGNOSTICS_MAP,
     compiler_sha256: str = "",
     verify_with_compiler: bool = False,
     blood_bin: str = "blood",
@@ -317,7 +357,8 @@ def build_pack(
             details = "; ".join(f"{f.source_file}#{f.snippet_index}: {f.message}" for f in failed)
             raise RuntimeError(f"pack snippet verification failed: {details}")
 
-    index_payload = dict(stdlib_index or {})
+    index_payload = unfreeze_value(stdlib_index or {})
+    diag_payload = tuple(dict(entry) for entry in diagnostics_map)
     skill_hashes = {tier: sha256_bytes(text.encode("utf-8")) for tier, text in skills.items()}
     skill_tokens = {tier: estimate_tokens(text) for tier, text in skills.items()}
     pack_sha = _compute_pack_sha256(
@@ -326,7 +367,8 @@ def build_pack(
         capabilities=capabilities,
         skills=skills,
         stdlib_index=index_payload,
-        diagnostics_map=diagnostics_map,
+        diagnostics_map=diag_payload,
+        snippet_checks=snippet_checks,
     )
 
     pack = ToolchainPack(
@@ -339,7 +381,7 @@ def build_pack(
         skill_sha256=skill_hashes,
         skill_token_estimates=skill_tokens,
         stdlib_index=index_payload,
-        diagnostics_map=diagnostics_map,
+        diagnostics_map=diag_payload,
         snippet_checks=snippet_checks,
     )
 
@@ -353,7 +395,7 @@ def build_pack(
     )
     atomic_write_text(
         out_dir / "diagnostics_map.json",
-        json.dumps(list(diagnostics_map), indent=2, sort_keys=True) + "\n",
+        json.dumps(list(diag_payload), indent=2, sort_keys=True) + "\n",
     )
     atomic_write_text(
         out_dir / "manifest.json",
@@ -371,6 +413,14 @@ def load_pack(pack_dir: Path) -> ToolchainPack:
     if manifest.get("schema") != PACK_SCHEMA:
         raise ValueError(f"unsupported pack schema: {manifest.get('schema')!r}")
 
+    declared_pack_sha = manifest.get("pack_sha256")
+    if not isinstance(declared_pack_sha, str) or len(declared_pack_sha) != 64:
+        raise ValueError("manifest missing valid 64-char pack_sha256")
+
+    declared_skill_hashes = manifest.get("skill_sha256")
+    if not isinstance(declared_skill_hashes, dict):
+        raise ValueError("manifest missing skill_sha256 mapping")
+
     caps = CliCapabilities.from_dict(manifest["capabilities"])
     skills: dict[str, str] = {}
     skill_hashes: dict[str, str] = {}
@@ -379,10 +429,12 @@ def load_pack(pack_dir: Path) -> ToolchainPack:
         skill_path = pack_dir / "skills" / f"{tier}.md"
         if not skill_path.is_file():
             raise FileNotFoundError(f"missing skill card: {skill_path}")
+        expected_hash = declared_skill_hashes.get(tier)
+        if not isinstance(expected_hash, str) or len(expected_hash) != 64:
+            raise ValueError(f"manifest missing valid skill_sha256 for tier: {tier}")
         content = skill_path.read_text(encoding="utf-8")
         actual_hash = sha256_bytes(content.encode("utf-8"))
-        expected_hash = manifest["skill_sha256"].get(tier)
-        if expected_hash and actual_hash != expected_hash:
+        if actual_hash != expected_hash:
             raise ValueError(
                 f"skill card hash mismatch for {tier}: {actual_hash} != {expected_hash}"
             )
@@ -391,10 +443,15 @@ def load_pack(pack_dir: Path) -> ToolchainPack:
         skill_tokens[tier] = estimate_tokens(content)
 
     stdlib_path = pack_dir / "stdlib_index.json"
-    stdlib_index = (
-        json.loads(stdlib_path.read_text(encoding="utf-8")) if stdlib_path.is_file() else {}
-    )
-    diagnostics_map = load_diagnostics_map(pack_dir / "diagnostics_map.json")
+    if not stdlib_path.is_file():
+        raise FileNotFoundError(f"missing stdlib_index.json: {stdlib_path}")
+    stdlib_index = json.loads(stdlib_path.read_text(encoding="utf-8"))
+
+    diag_path = pack_dir / "diagnostics_map.json"
+    if not diag_path.is_file():
+        raise FileNotFoundError(f"missing diagnostics_map.json: {diag_path}")
+    diagnostics_map = load_diagnostics_map(diag_path)
+
     snippet_checks = tuple(
         SnippetCheckResult(
             source_file=str(s["source_file"]),
@@ -412,9 +469,9 @@ def load_pack(pack_dir: Path) -> ToolchainPack:
         skills=skills,
         stdlib_index=stdlib_index,
         diagnostics_map=diagnostics_map,
+        snippet_checks=snippet_checks,
     )
-    declared_pack_sha = str(manifest.get("pack_sha256", ""))
-    if declared_pack_sha and declared_pack_sha != recomputed:
+    if declared_pack_sha != recomputed:
         raise ValueError(f"pack_sha256 mismatch: {recomputed} != {declared_pack_sha}")
 
     return ToolchainPack(

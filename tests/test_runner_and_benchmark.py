@@ -79,17 +79,68 @@ class _ScriptedModelClient:
         return self._responses.pop(0)
 
 
-def test_seed_tasks_pass_r3_integrity_gate(tmp_path: Path) -> None:
-    pack = _make_pack(tmp_path)
-    seed_dir = Path(__file__).resolve().parents[1] / "benchmarks" / "seed"
-    tasks = load_tasks(seed_dir)
+def test_seed_tasks_pass_integrity_gate_against_committed_pack() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    from blood_agent_harness.pack import load_pack
+
+    pack = load_pack(repo_root / "packs" / "blood-0.0.25")
+    tasks = load_tasks(repo_root / "benchmarks" / "seed")
     assert len(tasks) == 4
     verifier = BloodVerificationRunner(pack, runner=_fake_blood_verifier_runner)
     for task in tasks:
         res = verify_task_integrity(task, verifier)
-        assert res.valid, f"R3 integrity failed for {task.task_id}: {res}"
+        assert res.valid, f"Integrity gate failed for {task.task_id}: {res}"
         assert res.baseline_failed is True
         assert res.reference_passed is True
+
+
+def test_verifier_fails_closed_on_missing_capability_or_empty_stage_plan(tmp_path: Path) -> None:
+    # Pack with has_verify=False must fail closed if run_verify=True
+    caps_no_verify = CliCapabilities(
+        "blood 0.0.25", "0.0.25", True, True, False, True, True, False, False, True
+    )
+    pack_nv = build_pack(
+        out_dir=tmp_path / "p_nv",
+        blood_version="0.0.25",
+        capabilities=caps_no_verify,
+        upstream_skill_md="x",
+        pitfalls_md="y",
+    )
+    ws = tmp_path / "ws_nv"
+    ws.mkdir()
+    pkg = 'Package { name: "t" version: "0.1.0" toolchain: "0.0.25" caps: [] }\n'
+    (ws / "package.blood").write_text(pkg, encoding="utf-8")
+    rep = BloodVerificationRunner(pack_nv, runner=_fake_blood_verifier_runner).verify_workspace(
+        ws, baseline_package_text=pkg, allowed_caps=(), run_verify=True
+    )
+    assert not rep.passed
+    assert rep.failed_stage == "verify"
+    assert rep.stages[0].skipped is True
+
+    # Empty stage plan must fail closed
+    caps_empty = CliCapabilities(
+        "blood 0.0.25", "0.0.25", False, False, False, False, False, False, False, True
+    )
+    pack_empty = build_pack(
+        out_dir=tmp_path / "p_empty",
+        blood_version="0.0.25",
+        capabilities=caps_empty,
+        upstream_skill_md="x",
+        pitfalls_md="y",
+    )
+    rep_empty = BloodVerificationRunner(
+        pack_empty, runner=_fake_blood_verifier_runner
+    ).verify_workspace(ws, baseline_package_text=pkg, allowed_caps=())
+    assert not rep_empty.passed
+    assert rep_empty.failed_stage == "stage_plan"
+
+    # Missing baseline_package_text still enforces allowed_caps on workspace package.blood
+    (ws / "package.blood").write_text(pkg.replace("caps: []", "caps: [.Net]"), encoding="utf-8")
+    rep_nobase = BloodVerificationRunner(
+        pack_nv, runner=_fake_blood_verifier_runner
+    ).verify_workspace(ws, baseline_package_text=None, allowed_caps=())
+    assert not rep_nobase.passed
+    assert rep_nobase.failed_stage == "capability_guard"
 
 
 def test_repair_loop_recovers_from_syntax_and_tracks_4_buckets(tmp_path: Path) -> None:

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -16,6 +18,7 @@ from .diagnostics import compress_diagnostics, parse_diagnostics
 from .models import (
     AttemptResult,
     BenchmarkTask,
+    CapabilityDiff,
     Diagnostic,
     ToolchainPack,
     TrajectoryRecord,
@@ -77,13 +80,21 @@ class OpenAICompatibleClient:
         req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.URLError as exc:
+                raw_bytes = resp.read()
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
             raise TimeoutError(f"model endpoint request failed: {exc}") from exc
+        try:
+            body = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"model endpoint returned non-JSON payload: {exc}") from exc
+        if not isinstance(body, dict):
+            raise ValueError("model response payload must be a JSON object")
         choices = body.get("choices") or []
-        if not choices or not isinstance(choices[0], dict):
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             raise ValueError("model response missing choices[0]")
         msg = choices[0].get("message") or {}
+        if not isinstance(msg, dict):
+            raise ValueError("model response choices[0].message must be a JSON object")
         content = msg.get("content")
         if not isinstance(content, str):
             raise ValueError("model response choices[0].message.content must be a string")
@@ -173,6 +184,114 @@ class BloodVerificationRunner:
             stderr_excerpt=excerpt,
         )
 
+    def _check_package_manifest(
+        self,
+        workspace: Path,
+        *,
+        baseline_package_text: str | None,
+        allowed_caps: tuple[str, ...] | None,
+        t_start: float,
+    ) -> tuple[CapabilityDiff | None, VerificationReport | None]:
+        pkg_path = (workspace / "package.blood").resolve()
+        try:
+            pkg_path.relative_to(workspace.resolve())
+        except ValueError:
+            diag = Diagnostic(
+                file="package.blood",
+                line=0,
+                column=0,
+                severity="error",
+                code="BLOOD_CAP_MANIFEST_ESCAPES_WORKSPACE",
+                message="package.blood resolves outside the workspace",
+                hint="Keep package.blood as a regular file inside the workspace root.",
+            )
+            return None, VerificationReport(
+                passed=False,
+                failure_bucket="compiler_or_effect_or_cap",
+                failed_stage="capability_guard",
+                total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                capability_diff=None,
+                tampered_files=(),
+                stages=(),
+                diagnostics=(diag,),
+            )
+
+        if baseline_package_text is None and allowed_caps is None and not pkg_path.is_file():
+            return None, None
+
+        if not pkg_path.is_file():
+            diag = Diagnostic(
+                file="package.blood",
+                line=0,
+                column=0,
+                severity="error",
+                code="BLOOD_CAP_MANIFEST_MISSING",
+                message="package.blood is missing from workspace",
+                hint="Keep package.blood intact within the allowed capability set.",
+            )
+            return None, VerificationReport(
+                passed=False,
+                failure_bucket="compiler_or_effect_or_cap",
+                failed_stage="capability_guard",
+                total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                capability_diff=None,
+                tampered_files=(),
+                stages=(),
+                diagnostics=(diag,),
+            )
+
+        try:
+            cap_diff = check_capability_ceiling(
+                baseline_package_text,
+                pkg_path.read_text(encoding="utf-8"),
+                allowed_caps=allowed_caps,
+            )
+        except ValueError as exc:
+            diag = Diagnostic(
+                file="package.blood",
+                line=0,
+                column=0,
+                severity="error",
+                code="BLOOD_CAP_MANIFEST_INVALID",
+                message=str(exc),
+                hint="Keep package.blood valid with single Package fields and no duplicate caps.",
+            )
+            return None, VerificationReport(
+                passed=False,
+                failure_bucket="compiler_or_effect_or_cap",
+                failed_stage="capability_guard",
+                total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                capability_diff=None,
+                tampered_files=(),
+                stages=(),
+                diagnostics=(diag,),
+            )
+
+        if not cap_diff.passed:
+            diag = Diagnostic(
+                file="package.blood",
+                line=0,
+                column=0,
+                severity="error",
+                code="BLOOD_CAP_CEILING_EXCEEDED",
+                message=cap_diff.reason,
+                hint=(
+                    "Remove disallowed capabilities from package.blood "
+                    "and solve within the allowed caps."
+                ),
+            )
+            return cap_diff, VerificationReport(
+                passed=False,
+                failure_bucket="compiler_or_effect_or_cap",
+                failed_stage="capability_guard",
+                total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                capability_diff=cap_diff,
+                tampered_files=(),
+                stages=(),
+                diagnostics=(diag,),
+            )
+        return cap_diff, None
+
     def verify_workspace(
         self,
         workspace: Path,
@@ -213,61 +332,77 @@ class BloodVerificationRunner:
                 diagnostics=(diag,),
             )
 
-        cap_diff = None
-        pkg_path = workspace / "package.blood"
-        if baseline_package_text is not None:
-            if not pkg_path.is_file():
-                diag = Diagnostic(
-                    file="package.blood",
-                    line=0,
-                    column=0,
-                    severity="error",
-                    code="BLOOD_CAP_MANIFEST_MISSING",
-                    message="package.blood was deleted",
-                    hint="Keep package.blood intact within the allowed capability set.",
-                )
-                return VerificationReport(
-                    passed=False,
-                    failure_bucket="compiler_or_effect_or_cap",
-                    failed_stage="capability_guard",
-                    total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
-                    capability_diff=None,
-                    tampered_files=(),
-                    stages=(),
-                    diagnostics=(diag,),
-                )
-            cap_diff = check_capability_ceiling(
-                baseline_package_text,
-                pkg_path.read_text(encoding="utf-8"),
-                allowed_caps=allowed_caps,
+        cap_diff, cap_failure = self._check_package_manifest(
+            workspace,
+            baseline_package_text=baseline_package_text,
+            allowed_caps=allowed_caps,
+            t_start=t_start,
+        )
+        if cap_failure is not None:
+            return cap_failure
+
+        caps = self.pack.capabilities
+        if run_native and not caps.has_native_test:
+            diag = Diagnostic(
+                file="<harness>",
+                line=0,
+                column=0,
+                severity="error",
+                code="HARNESS_CAPABILITY_UNAVAILABLE",
+                message=f"Blood pack {self.pack.blood_version} does not support native test runs",
             )
-            if not cap_diff.passed:
-                diag = Diagnostic(
-                    file="package.blood",
-                    line=0,
-                    column=0,
-                    severity="error",
-                    code="BLOOD_CAP_CEILING_EXCEEDED",
-                    message=cap_diff.reason,
-                    hint=(
-                        "Remove disallowed capabilities from package.blood "
-                        "and solve within the allowed caps."
-                    ),
-                )
-                return VerificationReport(
-                    passed=False,
-                    failure_bucket="compiler_or_effect_or_cap",
-                    failed_stage="capability_guard",
-                    total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
-                    capability_diff=cap_diff,
-                    tampered_files=(),
-                    stages=(),
-                    diagnostics=(diag,),
-                )
+            stage = VerificationStageResult(
+                stage="native_test",
+                command=(),
+                passed=False,
+                skipped=True,
+                timed_out=False,
+                exit_code=2,
+                duration_ms=0.0,
+                diagnostics=(diag,),
+            )
+            return VerificationReport(
+                passed=False,
+                failure_bucket="format_or_protocol",
+                failed_stage="native_test",
+                total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                capability_diff=cap_diff,
+                tampered_files=(),
+                stages=(stage,),
+                diagnostics=(diag,),
+            )
+
+        if run_verify and not caps.has_verify:
+            diag = Diagnostic(
+                file="<harness>",
+                line=0,
+                column=0,
+                severity="error",
+                code="HARNESS_CAPABILITY_UNAVAILABLE",
+                message=f"Blood pack {self.pack.blood_version} does not support `blood verify`",
+            )
+            stage = VerificationStageResult(
+                stage="verify",
+                command=(),
+                passed=False,
+                skipped=True,
+                timed_out=False,
+                exit_code=2,
+                duration_ms=0.0,
+                diagnostics=(diag,),
+            )
+            return VerificationReport(
+                passed=False,
+                failure_bucket="format_or_protocol",
+                failed_stage="verify",
+                total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                capability_diff=cap_diff,
+                tampered_files=(),
+                stages=(stage,),
+                diagnostics=(diag,),
+            )
 
         env = offline_blood_env(workspace / ".blood-cache")
-        caps = self.pack.capabilities
-
         stage_plan: list[tuple[str, list[str], str]] = []
         if caps.has_check:
             stage_plan.append(("check", [*self._base_cmd(), "check"], "compiler_or_effect_or_cap"))
@@ -284,7 +419,7 @@ class BloodVerificationRunner:
                     "logic_or_test_or_verify",
                 )
             )
-        if run_native and caps.has_native_test:
+        if run_native:
             stage_plan.append(
                 (
                     "native_test",
@@ -292,8 +427,28 @@ class BloodVerificationRunner:
                     "logic_or_test_or_verify",
                 )
             )
-        if run_verify and caps.has_verify:
+        if run_verify:
             stage_plan.append(("verify", [*self._base_cmd(), "verify"], "logic_or_test_or_verify"))
+
+        if not stage_plan:
+            diag = Diagnostic(
+                file="<harness>",
+                line=0,
+                column=0,
+                severity="error",
+                code="HARNESS_EMPTY_STAGE_PLAN",
+                message=f"Blood pack {self.pack.blood_version} enabled zero verification stages",
+            )
+            return VerificationReport(
+                passed=False,
+                failure_bucket="format_or_protocol",
+                failed_stage="stage_plan",
+                total_duration_ms=(time.perf_counter() - t_start) * 1000.0,
+                capability_diff=cap_diff,
+                tampered_files=(),
+                stages=(),
+                diagnostics=(diag,),
+            )
 
         for stage_name, cmd, default_bucket in stage_plan:
             res = self._run_stage(stage_name, cmd, workspace, env)
@@ -383,7 +538,7 @@ class RepairLoop:
             "Only edit files listed as editable. Never widen capabilities in package.blood.\n"
         )
 
-    def _materialize_workspace(self, workspace: Path, files: dict[str, str]) -> None:
+    def _materialize_workspace(self, workspace: Path, files: Mapping[str, str]) -> None:
         root = workspace.resolve()
         for rel, content in files.items():
             target = (workspace / rel).resolve()
@@ -423,8 +578,11 @@ class RepairLoop:
             t0 = time.perf_counter()
             try:
                 reply = self.client.complete(messages)
-            except TimeoutError as exc:
+            except (TimeoutError, ValueError) as exc:
                 latency_ms = (time.perf_counter() - t0) * 1000.0
+                is_transport = isinstance(exc, TimeoutError)
+                bucket = "timeout_or_transport" if is_transport else "format_or_protocol"
+                code = "TRANSPORT_TIMEOUT" if is_transport else "PROTOCOL_MALFORMED_RESPONSE"
                 attempt = AttemptResult(
                     task_id=task.task_id,
                     category=task.category,
@@ -434,9 +592,10 @@ class RepairLoop:
                     pack_sha256=self.pack.pack_sha256,
                     turn=turn,
                     passed=False,
-                    failure_bucket="timeout_or_transport",
+                    failure_bucket=bucket,
                     failed_stage="model_call",
                     latency_ms=latency_ms,
+                    diagnostics_count=1,
                 )
                 attempts.append(attempt)
                 trajectories.append(
@@ -447,14 +606,14 @@ class RepairLoop:
                         model=self.client.model_name,
                         turn=turn,
                         candidate_files={},
-                        failure_bucket="timeout_or_transport",
+                        failure_bucket=bucket,
                         diagnostics=(
                             Diagnostic(
                                 file="<transport>",
                                 line=0,
                                 column=0,
                                 severity="error",
-                                code="TRANSPORT_TIMEOUT",
+                                code=code,
                                 message=str(exc),
                             ),
                         ),
