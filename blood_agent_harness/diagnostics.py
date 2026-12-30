@@ -116,7 +116,9 @@ _TELEMETRY_KEYS: frozenset[str] = frozenset({"work", "causes", "answers", "head"
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _INFRA_ERR_RE = re.compile(
     r"executable not found|blood_not_found|could not start clang|lld-link|"
-    r"command timed out|no such file or directory: ['\"]?blood",
+    r"command timed out|no such file or directory: ['\"]?blood|"
+    r"(?:blood|error):\s+toolchain\s+\S+\s+is not installed|"
+    r"run\s+[`'\"]?blood toolchain install",
     re.IGNORECASE,
 )
 

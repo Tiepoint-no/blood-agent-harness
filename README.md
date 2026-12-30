@@ -1,6 +1,6 @@
 # blood-agent-harness
 
-Version-adaptive, compiler-in-the-loop agent harness, multi-tier skill pack compiler, and integrity-gated cross-language LLM benchmark suite for the [Blood](https://blood-lang.org/) programming language (`0.0.25` → `0.0.26` → `1.0`).
+Version-adaptive, compiler-in-the-loop agent harness, multi-tier skill pack compiler, and integrity-gated cross-language LLM benchmark suite for the [Blood](https://blood-lang.org/) programming language (`0.0.25` → `0.0.26` → `0.0.27` → `1.0`).
 
 ## How This Fits the Blood Ecosystem (Not Reinventing What Exists)
 
@@ -17,7 +17,7 @@ Blood already has a strong community toolchain. `blood-agent-harness` credits an
 | [`lw-xiong/blood-anything`](https://github.com/lw-xiong/blood-anything) | Multi-language code porting CLI (`bleed` / `transfuse`) with differential replay. | Complementary porting CLI; inspires our differential cross-language test parity in Category D. |
 | [`lestercrafton/blood-cassette`](https://github.com/lestercrafton/blood-cassette) | Deterministic cassette replay and fault-injection harness written in Blood. | Complementary trace-replay harness. |
 
-**The unique gap `blood-agent-harness` fills:** an open, reproducible **LLM Coding Evaluation & Multi-Tier Harness-Ablation Suite** that measures how much of a local or cloud model's Blood coding accuracy comes from the language vs. the harness (`Raw Zero-Shot` vs. `Skill Pack` vs. `Compiler-in-the-Loop Repair` + `blood-harness lookup`), compares **`Blood` vs. `Rust` vs. `Python`** on identical specs, and adapts cleanly across pre-alpha releases (`0.0.25 → 0.0.26 → 1.0`) without weight rot.
+**The unique gap `blood-agent-harness` fills:** an open, reproducible **LLM Coding Evaluation & Multi-Tier Harness-Ablation Suite** that measures how much of a local or cloud model's Blood coding accuracy comes from the language vs. the harness (`Raw Zero-Shot` vs. `Skill Pack` vs. `Compiler-in-the-Loop Repair` + `blood-harness lookup`), compares **`Blood` vs. `Rust` vs. `Python`** on identical specs, and adapts cleanly across pre-alpha releases (`0.0.25 → 0.0.26 → 0.0.27 → 1.0`) without weight rot.
 
 ## Architecture
 
@@ -27,7 +27,7 @@ Blood already has a strong community toolchain. `blood-agent-harness` credits an
   - Protected-file SHA-256 tamper detection and read-only `CompilerLookupTool` (`blood map --sig`, `blood show --sig --docs`, `blood guide`) with flag-injection guards.
   - 4-bucket accounting: `format_or_protocol`, `compiler_or_effect_or_cap`, `timeout_or_transport` (including infrastructure/setup failures), and `logic_or_test_or_verify`.
   - Session-prefix-stable `Edit -> Verify -> Repair` loop over any OpenAI-compatible endpoint (zero runtime dependencies; Python 3.11+ stdlib only).
-- **Layer 2 — Immutable Toolchain Packs (`packs/blood-0.0.25/`, `packs/blood-0.0.26/`):**
+- **Layer 2 — Immutable Toolchain Packs (`packs/blood-0.0.25/`, `packs/blood-0.0.26/`, `packs/blood-0.0.27/`):**
   - Deep-frozen, SHA-256-locked packs with probed CLI flags, 3-flavor compiled prompt cards (`micro <= 400t`, `compact <= 1200t`, `full <= 3000t`), auto-extracted `stdlib_index.json`, and `diagnostics_map.json`.
   - Self-testing prompt rule: `blood-harness pack-build --verify-snippets` fails closed if any Blood code snippet in a skill card stops compiling on a newer compiler.
 - **Layer 3 — Upgrade Dry-Runner & Benchmarks:**

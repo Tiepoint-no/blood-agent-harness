@@ -178,6 +178,17 @@ def test_diagnostics_strip_telemetry_dedup_lint_and_detect_infra_errors() -> Non
 
     assert is_infrastructure_failure(127, "", "executable not found: blood") is True
     assert is_infrastructure_failure(1, "", "error: could not start clang") is True
+    assert (
+        is_infrastructure_failure(1, "", "blood: toolchain 0.0.26 is not installed")
+        is True
+    )
+    assert (
+        is_infrastructure_failure(
+            1, "", "run `blood toolchain install 0.0.26` (or set BLOOD_TOOLCHAIN=local)"
+        )
+        is True
+    )
+    assert is_infrastructure_failure(1, "", "a.blood:2:1: error: unknown field toolchain") is False
     assert is_infrastructure_failure(1, "", "a.blood:2:1: error: type mismatch") is False
 
 

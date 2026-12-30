@@ -361,7 +361,7 @@ def test_default_command_runner_kills_process_group_and_handles_permission_error
     assert "timed out" in err_to
 
 
-@pytest.mark.parametrize("version", ["0.0.25", "0.0.26"])
+@pytest.mark.parametrize("version", ["0.0.25", "0.0.26", "0.0.27"])
 def test_shipped_skills_match_sources_and_verified_examples(version: str) -> None:
     root = Path(__file__).resolve().parents[1]
     source = root / "pack_sources" / version
@@ -387,3 +387,15 @@ def test_shipped_skills_match_sources_and_verified_examples(version: str) -> Non
     ]
     assert [(s.source_file, s.snippet_index) for s in pack.snippet_checks] == expected
     assert all(s.passed for s in pack.snippet_checks)
+
+
+def test_shipped_026_to_027_pack_diff_is_clean() -> None:
+    root = Path(__file__).resolve().parents[1]
+    p26 = load_pack(root / "packs" / "blood-0.0.26")
+    p27 = load_pack(root / "packs" / "blood-0.0.27")
+    diff = diff_packs(p26, p27)
+    assert diff.from_version == "0.0.26"
+    assert diff.to_version == "0.0.27"
+    assert not diff.failed_snippets
+    assert "std.Box.into_inner" in diff.added_stdlib_symbols
+    assert "std.sys.win_join_wide_path" in diff.removed_stdlib_symbols

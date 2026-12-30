@@ -9,7 +9,7 @@ from blood_agent_harness.models import Diagnostic
 from blood_agent_harness.pack import extract_blood_snippets
 
 
-@pytest.mark.parametrize("version", ["0.0.25", "0.0.26"])
+@pytest.mark.parametrize("version", ["0.0.25", "0.0.26", "0.0.27"])
 def test_compact_demonstrates_checked_vector_operations(version: str) -> None:
     pack = load_pack(Path(__file__).resolve().parents[1] / "packs" / f"blood-{version}")
     card = pack.skill_for_tier("compact")
