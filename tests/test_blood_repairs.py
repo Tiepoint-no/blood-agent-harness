@@ -1,6 +1,7 @@
 """Whole-file repair guidance stays separate from compiler evidence."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from blood_agent_harness.diagnostics import (
     parse_diagnostics,
 )
 from blood_agent_harness.models import Diagnostic
-from blood_agent_harness.pack import extract_blood_snippets
+from blood_agent_harness.pack import compile_skill_tiers, extract_blood_snippets
 
 
 @pytest.mark.parametrize("version", ["0.0.25", "0.0.26", "0.0.27", "0.0.28"])
@@ -64,6 +65,7 @@ def test_overflow_feedback_discloses_no_case_details() -> None:
     diag = Diagnostic("secret.blood", 1, 1, "error", "TEST_FAILED", "integer_overflow")
     msg = blood_test_feedback((diag,), "Process data.")
     assert "before" in msg and "overflow" in msg
+    assert "remaining capacity" in msg and "room / b" in msg
     assert "secret" not in msg
 
 
@@ -164,3 +166,102 @@ def test_binding_error_is_not_an_effect_due_to_filename() -> None:
     rules = ({"pattern": "effect", "code": "needs", "hint": "add effects"},)
     (diag,) = parse_diagnostics("", raw, diagnostics_map=rules)
     assert "plain `let`" in diag.hint
+
+
+def test_binding_repair_shows_valid_declarations_and_preserves_input(tmp_path: Path) -> None:
+    source = (
+        "let mut index: u64 = 0\n"
+        'let note = "let mut fake"\n'
+        "call(mut index) // var skip\n"
+        "if ready { let mut done = true }\n"
+        "var count = index\n"
+    )
+    path = tmp_path / "edit.blood"
+    path.write_text(source)
+    diag = Diagnostic(path.name, 1, 5, "error", "old_syntax", "bad binding")
+    msg = blood_compiler_feedback((diag,), tmp_path, frozenset({path.name}))
+    assert all(f"`let {name}`" in msg for name in ("index", "done", "count"))
+    assert "`let fake`" not in msg and "`let skip`" not in msg
+    assert "1, 4, 5" in msg and "plain `let`" in msg
+    assert path.read_text() == source
+
+
+def test_unit_loop_hint_requires_a_loop_and_a_unit_result() -> None:
+    def hint(line: str, found: str) -> str:
+        raw = (
+            f"[check] rejected type_mismatch: expected `u64`, found `{found}` "
+            f"at edit.blood:2:5\n  2 | {line}"
+        )
+        return parse_diagnostics("", raw)[0].hint
+
+    assert "after the loop" in hint("while true {", "()")
+    assert ".clone()" not in hint("while true {", "()")
+    assert "after the loop" not in hint("while true {", "str")
+    assert "after the loop" not in hint("call()", "()")
+
+
+def test_parse_repair_separates_parse_errors_from_value_checks() -> None:
+    diag = Diagnostic(
+        "private.blood",
+        1,
+        1,
+        "error",
+        "TEST_FAILED",
+        'assertion_failed: "private_input" != "invalid"',
+    )
+    prompt = 'Use std.num.parse_u64 and reject invalid input with "invalid".'
+    msg = blood_test_feedback((diag,), prompt)
+    assert '"invalid"' in msg and "std.Overflow" in msg and "std.Malformed" in msg
+    assert "private" not in msg and "remaining capacity" not in msg
+    assert "std.Overflow" not in blood_test_feedback((diag,), 'Reject with "invalid".')
+    assert '"invalid"' not in blood_test_feedback((diag,), "Use std.num.parse_u64.")
+
+
+def test_numeric_repair_checks_final_transition_without_operands() -> None:
+    diag = Diagnostic("hidden", 1, 1, "error", "TEST_FAILED", "assertion_failed: 73 != 84")
+    msg = blood_test_feedback((diag,), "Process data.")
+    assert "singleton" in msg and "last update" in msg
+    assert "73" not in msg and "84" not in msg
+
+
+def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    base = root / "packs" / "blood-0.0.27"
+    shipped = load_pack(base)
+    assert shipped.pack_sha256 == "941e3fa3e61a058ad2b3ee69aa74864f4601733f69c7d5ef973d15f07b6e33a5"
+
+    source = root / "pack_sources" / "variants" / "0.0.27-repair"
+    cards = compile_skill_tiers(
+        blood_version=shipped.blood_version,
+        upstream_skill_md=(source / "upstream_skill.md").read_text(encoding="utf-8"),
+        pitfalls_md=(source / "pitfalls.md").read_text(encoding="utf-8"),
+        exemplars_md=(root / "pack_sources/0.0.27/exemplars.md").read_text(encoding="utf-8"),
+    )
+    # Reconstruct the verified variant offline using the original compiler metadata.
+    shutil.copyfile(source / "verified-manifest.json", tmp_path / "manifest.json")
+    for name in ("stdlib_index.json", "diagnostics_map.json"):
+        shutil.copyfile(base / name, tmp_path / name)
+    (tmp_path / "skills").mkdir()
+    for tier, text in cards.items():
+        (tmp_path / "skills" / f"{tier}.md").write_text(text, encoding="utf-8")
+    pack = load_pack(tmp_path)
+    assert pack.pack_sha256 != shipped.pack_sha256
+    assert pack.compiler_sha256 == shipped.compiler_sha256
+    assert pack.capabilities == shipped.capabilities
+    assert pack.snippet_checks and all(check.passed for check in pack.snippet_checks)
+    card = pack.skill_for_tier("compact")
+    code = "\n".join(extract_blood_snippets(card))
+    assert "Vec<u64>" in code and "let value = xs[i]\n" in code
+    assert code.index("limit - total") < code.index("total += value")
+    assert "last update" in card and "parse failure" in card
+
+
+def test_parse_advice_is_shared_across_public_reasons() -> None:
+    reasons = [f'"error{i}"' for i in range(8)]
+    failures = tuple(
+        Diagnostic("hidden", 1, 1, "error", "TEST_FAILED", f'assertion_failed: "x" != {r}')
+        for r in reasons
+    )
+    msg = blood_test_feedback(failures, "Use std.num.parse_u64 with " + ", ".join(reasons))
+    assert all(r in msg for r in reasons)
+    assert msg.count("std.Overflow") == 1
