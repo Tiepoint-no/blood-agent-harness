@@ -4,24 +4,38 @@ Thank you for helping keep this harness sharp as the Blood programming language 
 
 ## High-Value Contributions
 
-1. **New Blood Version Packs (`packs/blood-<semver>/`):**
-   - Add sources under `pack_sources/<semver>/` (`upstream_skill.md`, `pitfalls.md`, `exemplars.md`, `stdlib_index.json`).
-   - Build the pack with `blood-harness pack-build --probe-compiler --verify-snippets` so every fenced Blood snippet is verified by the pinned compiler.
-   - Include the `blood-harness pack-upgrade` diff report in your PR description.
-2. **Diagnostic Repair Hints (`diagnostics_map.json`):**
-   - Add concise, non-redundant hints for recurring compiler errors or Rust/Swift/Go negative-transfer mistakes.
+1. **New Blood Version Packs (`packs/blood-<semver>/`, e.g. `0.0.28+`):**
+   - Add sources under `pack_sources/<semver>/` (`upstream_skill.md`, `pitfalls.md`, `exemplars.md`; `stdlib_index.json` is optional when using `--extract-stdlib`).
+   - Build the pack with:
+     ```bash
+     blood-harness pack-build \
+       --version <semver> \
+       --probe-compiler \
+       --extract-stdlib \
+       --verify-snippets \
+       --upstream-skill pack_sources/<semver>/upstream_skill.md \
+       --pitfalls pack_sources/<semver>/pitfalls.md \
+       --exemplars pack_sources/<semver>/exemplars.md \
+       --out packs/blood-<semver>
+     ```
+   - Never modify an already-shipped older pack in-place unless fixing a verified bug in its generator; immutability keeps cross-version diffs reproducible.
+   - Include the `blood-harness pack-upgrade` diff output in your PR description.
+2. **Diagnostic Repair Hints (`blood_agent_harness/diagnostics.py`):**
+   - Add concise, non-redundant hints for recurring compiler errors or Rust/Python/Go negative-transfer mistakes.
+   - Keep hints grounded in public syntax rules without leaking hidden test values.
    - Remove hints once a newer Blood compiler emits an equally clear built-in diagnostic.
 3. **Integrity-Gated Benchmark Tasks (`benchmarks/`):**
-   - Every task MUST be synthetic and public-safe (no secrets, proprietary code, or network access).
+   - Every task MUST be synthetic and public-safe (no secrets, proprietary code, local paths, or network access).
    - Every task MUST pass `blood-harness check-tasks` (untouched baseline fails; known reference passes; protected test files and `package.blood` caps stay intact).
+   - Keep `suite_v1` and `hard_v1` task contracts explicit: specify exact return values, boundary conditions, and `Refused.reason` strings openly.
 4. **Cross-Language Parity Tasks:**
-   - Companion Rust and Python tasks matching a Blood task specification are especially welcome for fair head-to-head model comparisons.
+   - Companion Rust (`#![forbid(unsafe_code)]`) and Python (`pytest`) tasks matching a Blood specification are especially welcome for fair head-to-head model comparisons.
 
 ## Local Checks Before Opening a PR
 
 ```bash
 python3 -m pip install -e ".[dev]"
-ruff check blood_agent_harness tests
+ruff check blood_agent_harness tests scripts
 pytest -q
 ```
 
