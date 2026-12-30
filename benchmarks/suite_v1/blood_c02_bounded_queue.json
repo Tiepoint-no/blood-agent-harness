@@ -11,7 +11,7 @@
     "state.blood"
   ],
   "language": "blood",
-  "prompt": "Accept enqueue only when `depth < cap`; return new depth.",
+  "prompt": "Return depth + 1 when depth is below cap. Otherwise fail with Refused reason \"full\", including for zero capacity.",
   "protected_files": [
     "package.blood",
     "state_tests.blood"

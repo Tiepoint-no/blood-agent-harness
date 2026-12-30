@@ -11,7 +11,7 @@
     "solver.blood"
   ],
   "language": "blood",
-  "prompt": "Parse `k=v` lines and fail on missing `=`, empty key, or duplicate key.",
+  "prompt": "Return the number of lines. In input order, fail with Refused reason \"syntax\" unless each line contains exactly one equals sign and a nonempty key. Empty values are allowed. Fail with reason \"duplicate\" for a repeated case-sensitive key.",
   "protected_files": [
     "package.blood",
     "solver_tests.blood"

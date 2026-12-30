@@ -303,3 +303,28 @@ def test_parse_diagnostics_blood_026_query_v2_lint_and_vm_test(tmp_path: Path) -
     assert len(fb_diags) == 1
     assert "query-v2 test" not in fb_diags[0].message
     assert len(fb_diags[0].message) <= 600
+
+
+def test_plain_query_v2_check_preserves_location_and_repair_hint() -> None:
+    diag, = parse_diagnostics(
+        "",
+        "query-v2 check scope=workspace\n"
+        "[load] rejected old_syntax: `let mut` was removed at solver.blood:8:9\n"
+        "  --> solver.blood:8:9\n  |\n8 | let mut n = 0\n"
+        "root cause: 1 file failed to parse\n",
+    )
+    assert (diag.file, diag.line, diag.column) == ("solver.blood", 8, 9)
+    assert diag.code == "old_syntax"
+    assert "mutable by default" in diag.hint
+    assert "query-v2" not in diag.message
+
+
+def test_plain_ownership_failure_keeps_the_compiler_remedy() -> None:
+    diag, = parse_diagnostics(
+        "",
+        "[lower] unsupported ownership: keep a copy instead (`.clone()`) "
+        "at solver.blood:8:5 (expr 5)\n  --> solver.blood:8:5\n  |\n8 | for p in paths {",
+    )
+    assert (diag.file, diag.line, diag.column) == ("solver.blood", 8, 5)
+    assert ".clone()" in diag.message
+    assert "for p in paths" not in diag.message

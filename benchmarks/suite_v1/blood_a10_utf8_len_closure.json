@@ -11,7 +11,7 @@
     "solver.blood"
   ],
   "language": "blood",
-  "prompt": "Build `<len>:<item>\\n` lines and return SHA-256 hex digest; fail on empty item.",
+  "prompt": "For each item in order, append `<decimal UTF-8 byte length>:<item>\\n`. Return the lowercase SHA-256 hex digest of the concatenation. Fail with Refused reason \"empty\" for an empty item.",
   "protected_files": [
     "package.blood",
     "solver_tests.blood"

@@ -15,7 +15,13 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .capabilities import check_capability_ceiling
-from .diagnostics import compress_diagnostics, is_infrastructure_failure, parse_diagnostics
+from .diagnostics import (
+    blood_compiler_feedback,
+    blood_test_feedback,
+    compress_diagnostics,
+    is_infrastructure_failure,
+    parse_diagnostics,
+)
 from .lookup import CompilerLookupTool as CompilerLookupTool
 from .models import (
     AttemptResult,
@@ -825,7 +831,12 @@ class RepairLoop:
                     trajectories=tuple(trajectories),
                 )
 
-            feedback = compress_diagnostics(report.diagnostics, workspace=workspace)
+            if lang == "blood" and report.failed_stage in {"vm_test", "native_test"}:
+                feedback = blood_test_feedback(report.diagnostics, task.prompt)
+            elif lang == "blood" and report.failed_stage in {"check", "lint"}:
+                feedback = blood_compiler_feedback(report.diagnostics, workspace, editable_set)
+            else:
+                feedback = compress_diagnostics(report.diagnostics, workspace=workspace)
             messages.append({"role": "assistant", "content": reply})
             messages.append(
                 {

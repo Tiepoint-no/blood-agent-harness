@@ -11,7 +11,7 @@
     "solver.blood"
   ],
   "language": "blood",
-  "prompt": "Accept only 64 lowercase hexadecimal ASCII characters; reject uppercase or wrong length.",
+  "prompt": "Return true for exactly 64 bytes of lowercase hexadecimal ASCII. Fail with Refused reason \"len\" for the wrong byte count or \"char\" for any byte outside 0-9 and a-f.",
   "protected_files": [
     "package.blood",
     "solver_tests.blood"

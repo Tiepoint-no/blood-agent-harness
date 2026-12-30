@@ -11,7 +11,7 @@
     "effects.blood"
   ],
   "language": "blood",
-  "prompt": "Return parsed u64 or fallback on Malformed, but still fail on Overflow.",
+  "prompt": "Return the parsed u64 on success, fallback on Malformed, and fail with Refused reason \"overflow\" on Overflow.",
   "protected_files": [
     "package.blood",
     "effects_tests.blood"

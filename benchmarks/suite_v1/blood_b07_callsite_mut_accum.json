@@ -11,7 +11,7 @@
     "effects.blood"
   ],
   "language": "blood",
-  "prompt": "Trim and ASCII-lowercase tags into a Vec<str>; fail Refused on blank tags.",
+  "prompt": "Return the tags in input order after trimming and ASCII lowercasing. Keep duplicates. Fail with Refused reason \"blank\" if a trimmed tag is empty.",
   "protected_files": [
     "package.blood",
     "effects_tests.blood"

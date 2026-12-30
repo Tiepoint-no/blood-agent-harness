@@ -35,6 +35,17 @@ Blood already has a strong community toolchain. `blood-agent-harness` credits an
   - `blood-harness check-tasks` enforces the pre-flight integrity gate before any model sees a task: **untouched baseline must fail**, **reference must stay within `editable_files`**, and **reference must pass**.
   - Includes **30 Blood tasks** across Categories A–D plus **12 matched Rust and Python companions** for apples-to-apples cross-language LLM shootouts.
 
+### Comparing Blood runs
+
+The 30 Blood prompts in `suite_v1` specify the required return values and exact
+`Refused.reason` strings. Regenerate them with `python scripts/build_suite_v1.py`.
+Changing a prompt changes the benchmark input. Compare both compiler versions
+on the same revision and record the task digest, pack digests and harness commit.
+
+On repair turns, Blood compiler context comes from editable files. Test feedback
+can identify a reason string already quoted in the prompt. Raw test diagnostics
+stay in the local trajectory, so treat saved trajectories as evaluation data.
+
 ## Quickstart
 
 ```bash

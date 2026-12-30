@@ -11,7 +11,7 @@
     "solver.blood"
   ],
   "language": "blood",
-  "prompt": "Parse 3 canonical non-negative integers separated by `.` and return major*10000 + minor*100 + patch.",
+  "prompt": "Return major*10000 + minor*100 + patch for three dot-separated decimal u64 components. Fail with Refused reason \"parts\" for the wrong count or \"num\" if any component is malformed or overflows. Once all parse, use reason \"canon\" for noncanonical decimal text such as leading zeros. Assume the combined result fits u64.",
   "protected_files": [
     "package.blood",
     "solver_tests.blood"

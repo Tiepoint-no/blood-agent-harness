@@ -11,7 +11,7 @@
     "effects.blood"
   ],
   "language": "blood",
-  "prompt": "Fail if url is not local loopback (127.0.0.1 or localhost authority).",
+  "prompt": "For well-formed URLs without credentials, return the original URL only for lowercase http:// followed by the exact host localhost or 127.0.0.1 and then the end, a port starting with a colon, or a path starting with a slash. Otherwise fail with Refused reason \"network_forbidden\". Do not access the network.",
   "protected_files": [
     "package.blood",
     "effects_tests.blood"

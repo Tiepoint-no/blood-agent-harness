@@ -11,7 +11,7 @@
     "effects.blood"
   ],
   "language": "blood",
-  "prompt": "Reject empty or >32-byte tokens using Refused.",
+  "prompt": "Return the token unchanged if its UTF-8 length is 1 through 32 bytes. Fail with Refused reason \"empty\" for zero bytes or \"too_long\" for more than 32 bytes.",
   "protected_files": [
     "package.blood",
     "effects_tests.blood"

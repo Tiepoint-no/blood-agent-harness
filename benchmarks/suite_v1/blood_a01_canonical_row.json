@@ -11,7 +11,7 @@
     "solver.blood"
   ],
   "language": "blood",
-  "prompt": "Reject carriage returns, wrong column counts, and non-canonical integers (leading zeros).",
+  "prompt": "Return the u64 in the second of exactly two fields separated by two consecutive tabs. Fail with Refused reason \"cr\" for any carriage return, then \"cols\" for a wrong field count, \"num\" for malformed or overflowing integers, or \"noncanonical\" if the parsed value does not round-trip to the original decimal text (including leading zeros).",
   "protected_files": [
     "package.blood",
     "solver_tests.blood"

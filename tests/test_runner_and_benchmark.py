@@ -430,3 +430,83 @@ def test_verifier_preflight_scanner_and_long_stdout_infra_bucket(tmp_path: Path,
     py_chk = json.loads(capsys.readouterr().out)
     assert py_chk["tasks_checked"] == 6
     assert py_chk["all_valid"] is True
+
+
+def test_suite_v1_blood_contracts_are_explicit_and_reproducible(tmp_path: Path) -> None:
+    import re
+    import runpy
+    import shutil
+
+    root = Path(__file__).resolve().parents[1]
+    script = Path("scripts/build_suite_v1.py")
+    (tmp_path / script.parent).mkdir()
+    shutil.copyfile(root / script, tmp_path / script)
+    runpy.run_path(str(tmp_path / script), run_name="__main__")
+    suite = root / "benchmarks" / "suite_v1"
+    files = sorted(suite.glob("blood_*.json"))
+    assert len(files) == 30
+    for path in files:
+        assert (tmp_path / path.relative_to(root)).read_bytes() == path.read_bytes()
+        task = json.loads(path.read_text())
+        code = [*task["reference_files"].values()]
+        code.extend(task["baseline_files"][p] for p in task["protected_files"])
+        reasons = set(re.findall(r'reason:\s*"([^"]+)"', "\n".join(code)))
+        assert reasons, path.name
+        for reason in reasons:
+            assert f'"{reason}"' in task["prompt"], (path.name, reason)
+
+
+def test_repair_uses_public_contract_without_disclosing_test_values(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    pack = _make_pack(tmp_path)
+    suite = Path(__file__).resolve().parents[1] / "benchmarks" / "seed"
+    task = next(t for t in load_tasks(suite) if t.task_id == "blood_a01_canonical_table")
+    task = replace(task, prompt='Reject malformed values with reason "bad_value".')
+    reply = f"```blood file=parser.blood\n{task.baseline_files['parser.blood']}\n```"
+    client = _ScriptedModelClient([reply] * 3)
+    failures = iter(['"oops" != "bad_value"', '"private_input" != "private_output"'])
+
+    def run(cmd, cwd, env, timeout):
+        if "test" not in cmd:
+            return 0, "", ""
+        return 1, "", (
+            "query-v2 test scope=workspace\n"
+            "hidden.example (depth 0, Direct) vm\n"
+            f"  fail cases=1: assertion_failed: {next(failures, 'failed')}\n"
+            "  rerun: blood test hidden.example --engine vm\n"
+        )
+
+    verifier = BloodVerificationRunner(pack, runner=run)
+    result = RepairLoop(pack=pack, verifier=verifier, client=client, max_turns=3).run_task(
+        task, tmp_path / "work"
+    )
+    assert not result.passed
+    assert all(a.failed_stage == "vm_test" for a in result.attempts)
+    first, second = [m[-1]["content"] for m in client.seen_messages[1:]]
+    assert '"bad_value"' in first and "reason" in first
+    assert "assertion" in second.lower()
+    for feedback in (first, second):
+        assert "query-v2" not in feedback
+        assert "hidden.example" not in feedback
+        assert "private_" not in feedback
+    assert "private_output" in result.trajectories[1].diagnostics[0].message
+
+
+def test_repair_does_not_quote_protected_compiler_context(tmp_path: Path) -> None:
+    pack = _make_pack(tmp_path)
+    suite = Path(__file__).resolve().parents[1] / "benchmarks" / "seed"
+    task = next(t for t in load_tasks(suite) if t.task_id == "blood_a01_canonical_table")
+    reply = "```blood file=parser.blood\nnamespace wrong\n```"
+    client = _ScriptedModelClient([reply] * 2)
+
+    def run(cmd, cwd, env, timeout):
+        return 1, "", "./parser_tests.blood:5:5: error: missing helper in private_assertion"
+
+    verifier = BloodVerificationRunner(pack, runner=run)
+    RepairLoop(pack=pack, verifier=verifier, client=client, max_turns=2).run_task(
+        task, tmp_path / "work"
+    )
+    feedback = client.seen_messages[1][-1]["content"]
+    assert "private_assertion" not in feedback
+    assert "namespace" in feedback and "signature" in feedback

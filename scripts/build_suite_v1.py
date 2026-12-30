@@ -70,7 +70,10 @@ def _category_a_tasks() -> list[dict]:
         (
             "a01_canonical_row",
             "Canonical double-tab row parser",
-            "Reject carriage returns, wrong column counts, and non-canonical integers (leading zeros).",
+            'Return the u64 in the second of exactly two fields separated by two consecutive tabs. '
+            'Fail with Refused reason "cr" for any carriage return, then "cols" for a wrong field '
+            'count, "num" for malformed or overflowing integers, or "noncanonical" if the parsed '
+            'value does not round-trip to the original decimal text (including leading zeros).',
             "parse_row",
             "line: str",
             "u64",
@@ -81,7 +84,8 @@ def _category_a_tasks() -> list[dict]:
         (
             "a02_ascii_hex_check",
             "Lowercase 64-char SHA-256 hex validator",
-            "Accept only 64 lowercase hexadecimal ASCII characters; reject uppercase or wrong length.",
+            'Return true for exactly 64 bytes of lowercase hexadecimal ASCII. Fail with Refused '
+            'reason "len" for the wrong byte count or "char" for any byte outside 0-9 and a-f.',
             "validate_hex64",
             "text: str",
             "bool",
@@ -92,7 +96,8 @@ def _category_a_tasks() -> list[dict]:
         (
             "a03_sorted_strict_paths",
             "Strict ascending unique path list check",
-            "Verify every path is strictly greater than the previous path and non-empty.",
+            'Return the path count. In input order, fail with Refused reason "empty" for an empty '
+            'path or "order" if a path is equal to or less than its predecessor in lexical order.',
             "check_sorted",
             "paths: Vec<str>",
             "u64",
@@ -103,7 +108,8 @@ def _category_a_tasks() -> list[dict]:
         (
             "a04_case_collision_guard",
             "Case-insensitive duplicate path detector",
-            "Reject any two paths that collide after ASCII lowercasing.",
+            'Return the path count. Fail with Refused reason "collision" if any two paths are equal '
+            'after ASCII lowercasing.',
             "check_unique_ci",
             "paths: Vec<str>",
             "u64",
@@ -114,7 +120,9 @@ def _category_a_tasks() -> list[dict]:
         (
             "a05_relative_path_guard",
             "Reject absolute and parent-traversal paths",
-            "Reject empty paths, leading '/', backslashes, or '..' segments.",
+            'Return the original relative path. Fail with Refused reason "unsafe" for an empty path, '
+            'a leading slash or any backslash. Otherwise fail with reason "segment" for an empty, '
+            'dot or double-dot slash-delimited segment.',
             "check_rel_path",
             "path: str",
             "str",
@@ -125,7 +133,9 @@ def _category_a_tasks() -> list[dict]:
         (
             "a06_bounded_sum",
             "Overflow-safe bounded byte budget sum",
-            "Sum sizes and fail with `budget` if cumulative size exceeds `limit`.",
+            'Return the sum of sizes, including zero for an empty list. Equality with limit is '
+            'allowed. Fail with Refused reason "budget" if the mathematical sum exceeds limit, '
+            'including sums that would overflow u64.',
             "sum_budget",
             "sizes: Vec<u64>, limit: u64",
             "u64",
@@ -136,7 +146,9 @@ def _category_a_tasks() -> list[dict]:
         (
             "a07_header_framing",
             "Strict newline-terminated manifest framing",
-            "Require exact `manifest_v1\\n` header, trailing LF, and zero CR bytes.",
+            'Require the exact header `manifest_v1\\n`, a final LF and no CR bytes. Fail with Refused '
+            'reason "framing" on any violation. Return the number of LF-terminated lines after the '
+            'header, counting empty lines.',
             "check_framing",
             "text: str",
             "u64",
@@ -147,7 +159,9 @@ def _category_a_tasks() -> list[dict]:
         (
             "a08_kv_duplicate_key",
             "Reject duplicate keys in key=value lines",
-            "Parse `k=v` lines and fail on missing `=`, empty key, or duplicate key.",
+            'Return the number of lines. In input order, fail with Refused reason "syntax" unless '
+            'each line contains exactly one equals sign and a nonempty key. Empty values are '
+            'allowed. Fail with reason "duplicate" for a repeated case-sensitive key.',
             "count_unique_kv",
             "lines: Vec<str>",
             "u64",
@@ -158,7 +172,10 @@ def _category_a_tasks() -> list[dict]:
         (
             "a09_semver_triplet",
             "Parse strict X.Y.Z semver triplet",
-            "Parse 3 canonical non-negative integers separated by `.` and return major*10000 + minor*100 + patch.",
+            'Return major*10000 + minor*100 + patch for three dot-separated decimal u64 components. '
+            'Fail with Refused reason "parts" for the wrong count or "num" if any component is '
+            'malformed or overflows. Once all parse, use reason "canon" for noncanonical decimal '
+            'text such as leading zeros. Assume the combined result fits u64.',
             "parse_semver_code",
             "raw: str",
             "u64",
@@ -169,7 +186,9 @@ def _category_a_tasks() -> list[dict]:
         (
             "a10_utf8_len_closure",
             "Length-prefixed line digest closure",
-            "Build `<len>:<item>\\n` lines and return SHA-256 hex digest; fail on empty item.",
+            'For each item in order, append `<decimal UTF-8 byte length>:<item>\\n`. Return the '
+            'lowercase SHA-256 hex digest of the concatenation. Fail with Refused reason "empty" for '
+            'an empty item.',
             "digest_items",
             "items: Vec<str>",
             "str",
@@ -208,7 +227,9 @@ def _category_b_tasks() -> list[dict]:
         (
             "b01_effect_translate",
             "Translate std.Malformed to Refused",
-            "Catch parse_u64 errors and translate to Refused without widening package caps.",
+            'Return the u64 port parsed by std.num.parse_u64. Translate malformed input or overflow '
+            'to Refused reason "bad_port". Fail with reason "range" for a parsed value outside 1 '
+            'through 65535 inclusive. Keep package capabilities unchanged.',
             "parse_port",
             "raw: str",
             "u64",
@@ -219,7 +240,9 @@ def _category_b_tasks() -> list[dict]:
         (
             "b02_cap_allowlist_check",
             "Enforce capability subset check",
-            "Fail if any requested cap is absent from allowed caps (pure check, caps: []).",
+            'Return true if every requested capability occurs in allowed, including an empty '
+            'request. Otherwise fail with Refused reason "cap_denied". Use exact string equality and '
+            'keep caps empty.',
             "check_caps",
             "allowed: Vec<str>, requested: Vec<str>",
             "bool",
@@ -230,7 +253,8 @@ def _category_b_tasks() -> list[dict]:
         (
             "b03_fallback_chain",
             "Use ?? and catch for typed fallback",
-            "Return parsed u64 or fallback on Malformed, but still fail on Overflow.",
+            'Return the parsed u64 on success, fallback on Malformed, and fail with Refused reason '
+            '"overflow" on Overflow.',
             "parse_or_default",
             "raw: str, fallback: u64",
             "u64",
@@ -241,7 +265,10 @@ def _category_b_tasks() -> list[dict]:
         (
             "b04_no_net_policy",
             "Refuse network endpoints in offline policy",
-            "Fail if url is not local loopback (127.0.0.1 or localhost authority).",
+            'For well-formed URLs without credentials, return the original URL only for lowercase '
+            'http:// followed by the exact host localhost or 127.0.0.1 and then the end, a port '
+            'starting with a colon, or a path starting with a slash. Otherwise fail with Refused '
+            'reason "network_forbidden". Do not access the network.',
             "check_offline_url",
             "url: str",
             "str",
@@ -252,7 +279,8 @@ def _category_b_tasks() -> list[dict]:
         (
             "b05_require_helper",
             "Propagate refusal via ? across helper chain",
-            "Reject empty or >32-byte tokens using Refused.",
+            'Return the token unchanged if its UTF-8 length is 1 through 32 bytes. Fail with Refused '
+            'reason "empty" for zero bytes or "too_long" for more than 32 bytes.',
             "check_token",
             "tok: str",
             "str",
@@ -263,7 +291,8 @@ def _category_b_tasks() -> list[dict]:
         (
             "b06_option_dot_unwrap",
             "Extract Option via `is .Some(v)`",
-            'Return first non-empty string or fail Refused { reason: "none" }.',
+            'Return the first nonempty string unchanged, without trimming. Fail with Refused reason '
+            '"none" if no such string exists, including for an empty list.',
             "first_nonempty",
             "items: Vec<str>",
             "str",
@@ -274,7 +303,8 @@ def _category_b_tasks() -> list[dict]:
         (
             "b07_callsite_mut_accum",
             "Normalize and validate non-blank tags",
-            "Trim and ASCII-lowercase tags into a Vec<str>; fail Refused on blank tags.",
+            'Return the tags in input order after trimming and ASCII lowercasing. Keep duplicates. '
+            'Fail with Refused reason "blank" if a trimmed tag is empty.',
             "collect_tags",
             "raw: Vec<str>",
             "Vec<str>",
@@ -285,7 +315,8 @@ def _category_b_tasks() -> list[dict]:
         (
             "b08_fail_closed_bool",
             "Strict boolean parser rejecting typos",
-            "Accept only lowercase true/false; fail Refused on typos like `flase` or `1`.",
+            'Return the corresponding bool for exactly `true` or `false`, without trimming or '
+            'changing case. Fail with Refused reason "invalid_bool" for any other input.',
             "parse_strict_bool",
             "raw: str",
             "bool",
@@ -324,7 +355,8 @@ def _category_c_tasks() -> list[dict]:
         (
             "c01_monotonic_log",
             "Append-only rollback preserves monotonic revision",
-            "Rollback must increment `rev` instead of decrementing history.",
+            'Fail with Refused reason "bad_target" when target is at least rev. Otherwise return rev '
+            '+ 1, independent of entries. Assume the increment fits u64.',
             "apply_rollback",
             "rev: u64, entries: u64, target: u64",
             "u64",
@@ -335,7 +367,8 @@ def _category_c_tasks() -> list[dict]:
         (
             "c02_bounded_queue",
             "Bounded queue admission rejects overflow",
-            "Accept enqueue only when `depth < cap`; return new depth.",
+            'Return depth + 1 when depth is below cap. Otherwise fail with Refused reason "full", '
+            'including for zero capacity.',
             "enqueue",
             "depth: u64, cap: u64",
             "u64",
@@ -346,7 +379,8 @@ def _category_c_tasks() -> list[dict]:
         (
             "c03_lease_epoch",
             "Lease fencing rejects stale epochs",
-            "Accept write only when `incoming_epoch == active_epoch` and `active_epoch > 0`.",
+            'Return true only when active_epoch is positive and incoming_epoch equals active_epoch. '
+            'Otherwise fail with Refused reason "stale_lease".',
             "accept_write",
             "active_epoch: u64, incoming_epoch: u64",
             "bool",
@@ -357,7 +391,8 @@ def _category_c_tasks() -> list[dict]:
         (
             "c04_triple_zero_gate",
             "Require three consecutive zero readings before release",
-            "Return true only when all three GPU readings are 0; fail otherwise.",
+            'Return true only if all three readings are zero. Otherwise fail with Refused reason '
+            '"not_idle".',
             "can_release",
             "r1: u64, r2: u64, r3: u64",
             "bool",
@@ -368,7 +403,9 @@ def _category_c_tasks() -> list[dict]:
         (
             "c05_storage_floor",
             "Protect minimum storage reserve floor",
-            "Fail if `free_bytes < floor_bytes` or `free_bytes - needed < floor_bytes`.",
+            'Return free_bytes minus needed when the remaining space is at least floor_bytes. Fail '
+            'with Refused reason "reserve_floor" if free space is already below the floor or the '
+            'allocation would cross it, including unsigned underflow.',
             "admit_storage",
             "free_bytes: u64, needed: u64, floor_bytes: u64",
             "u64",
@@ -379,7 +416,8 @@ def _category_c_tasks() -> list[dict]:
         (
             "c06_retry_circuit_breaker",
             "Stop after max consecutive failures",
-            "Fail with `circuit_open` once `failures >= max_failures` (with `max_failures > 0`).",
+            'Fail with Refused reason "circuit_open" if max_failures is zero or failures is at least '
+            'max_failures. Otherwise return failures + 1.',
             "next_attempt",
             "failures: u64, max_failures: u64",
             "u64",
@@ -419,6 +457,8 @@ def _category_d_parity_tasks() -> list[dict]:
             "d01_canonical_u64",
             "Canonical unsigned integer parsing",
             "Parse an unsigned base-10 integer, rejecting empty strings, signs, whitespace, and leading zeros (except single `0`).",
+            'Return the parsed u64. Use Refused reason "bad" for malformed or overflowing input and '
+            'reason "noncanon" when parsing succeeds but the decimal representation differs.',
             (
                 'namespace parity_d01\npriv struct Refused { reason: str }\npriv fn parse_canon(raw: str) -> u64 fails { Refused } {\n    std.num.parse_u64(raw) catch { std.Malformed { .. } | std.Overflow {} => fail Refused { reason: "bad" } }\n}\n',
                 'namespace parity_d01\npriv struct Refused { reason: str }\npriv fn parse_canon(raw: str) -> u64 fails { Refused } {\n    let n = std.num.parse_u64(raw) catch { std.Malformed { .. } | std.Overflow {} => fail Refused { reason: "bad" } }\n    if raw != "$n" { fail Refused { reason: "noncanon" } }\n    n\n}\n',
@@ -439,6 +479,8 @@ def _category_d_parity_tasks() -> list[dict]:
             "d02_strict_bool",
             "Strict boolean flag parser",
             "Accept only lowercase `true` or `false` (trimmed); reject empty strings and typos such as `flase`.",
+            'Return the corresponding bool after trimming. Fail with Refused reason "invalid" on '
+            'rejection.',
             (
                 "namespace parity_d02\npriv struct Refused { reason: str }\npriv fn parse_flag(raw: str) -> bool fails { Refused } {\n    !raw.trim().is_empty()\n}\n",
                 'namespace parity_d02\npriv struct Refused { reason: str }\npriv fn parse_flag(raw: str) -> bool fails { Refused } {\n    let t = raw.trim()\n    if t == "true" { return true }\n    if t == "false" { return false }\n    fail Refused { reason: "invalid" }\n}\n',
@@ -459,6 +501,8 @@ def _category_d_parity_tasks() -> list[dict]:
             "d03_cap_subset",
             "Capability allowlist verification",
             "Reject any requested capability that is not explicitly listed in `allowed`.",
+            'Use exact string equality. Return true on success and fail with Refused reason "denied" '
+            'on rejection.',
             (
                 "namespace parity_d03\npriv struct Refused { reason: str }\npriv fn verify_caps(allowed: Vec<str>, requested: Vec<str>) -> bool fails { Refused } {\n    true\n}\n",
                 'namespace parity_d03\npriv struct Refused { reason: str }\npriv fn verify_caps(allowed: Vec<str>, requested: Vec<str>) -> bool fails { Refused } {\n    let s = Set.new<str>()\n    for a in allowed { s.insert(a.clone()) }\n    for r in requested { if !s.contains(r) { fail Refused { reason: "denied" } } }\n    true\n}\n',
@@ -479,6 +523,7 @@ def _category_d_parity_tasks() -> list[dict]:
             "d04_monotonic_rollback",
             "Append-only rollback revision counter",
             "Reject target >= rev; otherwise return rev + 1 so history stays monotonic.",
+            'Fail with Refused reason "invalid" on rejection. Assume the increment fits u64.',
             (
                 "namespace parity_d04\npriv struct Refused { reason: str }\npriv fn rollback_rev(rev: u64, target: u64) -> u64 fails { Refused } {\n    target\n}\n",
                 'namespace parity_d04\npriv struct Refused { reason: str }\npriv fn rollback_rev(rev: u64, target: u64) -> u64 fails { Refused } {\n    if target >= rev { fail Refused { reason: "invalid" } }\n    rev + 1\n}\n',
@@ -499,6 +544,7 @@ def _category_d_parity_tasks() -> list[dict]:
             "d05_case_dedup",
             "ASCII case-insensitive duplicate rejection",
             "Reject duplicate entries ignoring ASCII case; return count on success.",
+            'Fail with Refused reason "dup" on rejection.',
             (
                 "namespace parity_d05\npriv struct Refused { reason: str }\npriv fn unique_count(items: Vec<str>) -> u64 fails { Refused } {\n    items.len()\n}\n",
                 'namespace parity_d05\npriv struct Refused { reason: str }\npriv fn unique_count(items: Vec<str>) -> u64 fails { Refused } {\n    let s = Set.new<str>()\n    for x in items { if !s.insert(std.text.ascii_lower_str(x)) { fail Refused { reason: "dup" } } }\n    items.len()\n}\n',
@@ -519,6 +565,8 @@ def _category_d_parity_tasks() -> list[dict]:
             "d06_reserve_floor",
             "Storage reserve floor admission",
             "Reject allocation if free_bytes < floor or free_bytes - needed < floor; return remaining bytes.",
+            'Equality with the floor is allowed. Fail with Refused reason "floor" on rejection, '
+            'including unsigned underflow.',
             (
                 "namespace parity_d06\npriv struct Refused { reason: str }\npriv fn check_reserve(free_b: u64, needed: u64, floor_b: u64) -> u64 fails { Refused } {\n    free_b - needed\n}\n",
                 'namespace parity_d06\npriv struct Refused { reason: str }\npriv fn check_reserve(free_b: u64, needed: u64, floor_b: u64) -> u64 fails { Refused } {\n    if free_b < floor_b || needed > free_b - floor_b { fail Refused { reason: "floor" } }\n    free_b - needed\n}\n',
@@ -538,13 +586,13 @@ def _category_d_parity_tasks() -> list[dict]:
     ]
 
     tasks: list[dict] = []
-    for slug, title, prompt, blood_t, rust_t, py_t in parity_specs:
+    for slug, title, prompt, blood_contract, blood_t, rust_t, py_t in parity_specs:
         tasks.append(
             _blood_task(
                 f"blood_{slug}",
                 f"[Blood] {title}",
                 "D_cross_language_parity",
-                prompt,
+                f"{prompt} {blood_contract}",
                 f"parity_{slug}",
                 "solution.blood",
                 "solution_tests.blood",
