@@ -96,18 +96,18 @@ blood-harness run-eval \
   --trajectories-out results/hard_v1.trajectories.jsonl
 ```
 
-### Build a Pack for a New Blood Release (e.g. `0.0.28`)
+### Build a Pack for a New Blood Release (e.g. `0.0.29`)
 
 ```bash
 blood-harness pack-build \
-  --version 0.0.28 \
+  --version 0.0.29 \
   --probe-compiler \
   --extract-stdlib \
   --verify-snippets \
-  --upstream-skill pack_sources/0.0.28/upstream_skill.md \
-  --pitfalls pack_sources/0.0.28/pitfalls.md \
-  --exemplars pack_sources/0.0.28/exemplars.md \
-  --out packs/blood-0.0.28
+  --upstream-skill pack_sources/0.0.29/upstream_skill.md \
+  --pitfalls pack_sources/0.0.29/pitfalls.md \
+  --exemplars pack_sources/0.0.29/exemplars.md \
+  --out packs/blood-0.0.29
 ```
 
 `pack-build --verify-snippets` compiles every fenced ` ```blood ` code example inside the generated skill cards against the pinned compiler and **fails closed** if any example stops compiling.
@@ -170,7 +170,7 @@ Capability checks and static scanners catch policy drift before execution, but *
 
 ## Contributing
 
-Public pull requests are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on adding Blood `0.0.28+` version packs, diagnostic repair hints, and integrity-gated benchmark tasks.
+Public pull requests are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on adding Blood `0.0.29+` version packs, diagnostic repair hints, and integrity-gated benchmark tasks.
 
 ## License
 

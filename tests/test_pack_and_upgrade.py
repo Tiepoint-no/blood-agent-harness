@@ -393,7 +393,6 @@ def test_shipped_026_to_027_pack_diff_is_clean() -> None:
     root = Path(__file__).resolve().parents[1]
     p26 = load_pack(root / "packs" / "blood-0.0.26")
     p27 = load_pack(root / "packs" / "blood-0.0.27")
-    p28 = load_pack(root / "packs" / "blood-0.0.28")
     diff = diff_packs(p26, p27)
     assert diff.from_version == "0.0.26"
     assert diff.to_version == "0.0.27"
@@ -401,8 +400,13 @@ def test_shipped_026_to_027_pack_diff_is_clean() -> None:
     assert "std.Box.into_inner" in diff.added_stdlib_symbols
     assert "std.sys.win_join_wide_path" in diff.removed_stdlib_symbols
 
-    diff_28 = diff_packs(p27, p28)
-    assert diff_28.from_version == "0.0.27"
-    assert diff_28.to_version == "0.0.28"
-    assert not diff_28.failed_snippets
-    assert not diff_28.removed_stdlib_symbols
+
+def test_shipped_027_to_028_pack_diff_is_clean() -> None:
+    root = Path(__file__).resolve().parents[1]
+    p27 = load_pack(root / "packs" / "blood-0.0.27")
+    p28 = load_pack(root / "packs" / "blood-0.0.28")
+    diff = diff_packs(p27, p28)
+    assert diff.from_version == "0.0.27"
+    assert diff.to_version == "0.0.28"
+    assert not diff.failed_snippets
+    assert not diff.removed_stdlib_symbols
