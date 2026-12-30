@@ -195,11 +195,26 @@ def _match_hint(
     source_line: str,
     diagnostics_map: Sequence[Mapping[str, str]],
 ) -> str:
-    combined = f"{code} {message} {source_line}"
+    # Exact pack codes and compiler failures outrank incidental matches in paths or source.
     for rule in diagnostics_map:
         rule_code = rule.get("code", "")
         if rule_code and code and rule_code.lower() == code.lower():
             return rule["hint"]
+    if code == "view_escapes":
+        return (
+            "Keep the signature. Before returning or storing borrowed data, use "
+            ".to_owned() for a view, .to_vec() for a [T] slice, or .clone() for a "
+            "str or borrowed value, e.g. items[i].clone()."
+        )
+    if code == "old_syntax" and "`let mut`" in message:
+        return "Use plain `let` for every local. Locals are mutable by default."
+    if code == "unbound_name" and re.match(r"std\.(?:text|num)\.u64_to_str\b", message):
+        return 'Format a decimal with interpolation: let text = "$n"'
+    if code == "dot_call" and message.startswith("no method `.slice` on `str`"):
+        return "Use s[a..b] with byte offsets at UTF-8 boundaries."
+
+    combined = f"{code} {message} {source_line}"
+    for rule in diagnostics_map:
         if re.search(rule["pattern"], combined, re.IGNORECASE):
             return rule["hint"]
     return ""
@@ -506,6 +521,16 @@ def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str
                 "Integer overflow. Check bounds before arithmetic, including intermediate "
                 "products and unsigned differences. Clamping after overflow is too late."
             )
+        elif diag.message == "bounds_check":
+            message = (
+                "Index out of bounds. Check each index against the current length before "
+                "access, especially after advancing a cursor or removing an element."
+            )
+        elif re.fullmatch(r"assertion_failed: -?[0-9]+ != -?[0-9]+", diag.message):
+            message = (
+                "Numeric assertion failed. Trace each state change on a small example "
+                "from the public contract. Check initial values, update order and final result."
+            )
         elif diag.message.startswith("assertion_failed"):
             message = (
                 "Test assertion failed. Check success versus failure, exact return values, "
@@ -516,8 +541,9 @@ def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str
         if message not in messages:
             messages.append(message)
     if not messages:
-        return "Tests failed. Recheck the public task contract and runtime bounds."
-    return "\n".join(messages[:8])
+        messages.append("Tests failed. Recheck the public task contract and runtime bounds.")
+    reminder = "Keep working syntax. Use plain `let` even for reassigned locals."
+    return "\n".join([*messages[:8], reminder])
 
 
 _REPAIR_PATTERNS = (
