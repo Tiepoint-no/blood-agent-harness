@@ -160,6 +160,8 @@ print(outcome.passed, outcome.turns_used, outcome.final_attempt.failure_bucket)
 
 ### Comparing Blood Runs
 
+For multi-cell experiments, use the [resumable matrix runner](docs/benchmark-matrix.md). It checks model readiness, checkpoints individual replies, and runs verification in offline containers.
+
 Keep task IDs, protected test files, and compiler versions identical across paired comparisons, and record the pack digest, compiler version, and harness commit. Report `suite_v1` (30 Blood / 42 all) and `hard_v1` (12 Blood) separately because they have different denominators. On repair turns, raw test diagnostics stay strictly in the local trajectory JSONL — treat saved trajectories as evaluation data.
 
 ---
