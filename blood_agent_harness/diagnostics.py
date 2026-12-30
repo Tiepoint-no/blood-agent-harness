@@ -208,11 +208,7 @@ def _match_hint(
         )
     if code == "old_syntax" and "`let mut`" in message:
         return "Use plain `let` for every local. Locals are mutable by default."
-    if (
-        code == "type_mismatch"
-        and "found `()`" in message
-        and re.match(r"\s*while\b", source_line)
-    ):
+    if code == "type_mismatch" and "found `()`" in message and re.match(r"\s*while\b", source_line):
         return (
             "A while loop yields (). Return the required value after the loop. "
             "Check the state after the last update."
@@ -530,7 +526,8 @@ def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str
         elif diag.message == "integer_overflow":
             message = (
                 "Integer overflow. Check bounds before arithmetic, including intermediate "
-                "products and unsigned differences. For unsigned a, b and available room, "
+                "products and unsigned differences. Compare the addend with the remaining "
+                "capacity before adding. For unsigned a, b and available room, "
                 "check b != 0 && a > room / b before multiplying. Clamping later is too late."
             )
         elif diag.message == "bounds_check":
@@ -559,8 +556,7 @@ def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str
     if public_reason_failed and "std.num.parse_u64" in prompt:
         messages.append(
             "Check both parse failures (std.Malformed and std.Overflow) against "
-            "the contract. Apply limits after parsing succeeds. Guard unsigned sums "
-            "before addition by comparing the addend with the remaining capacity.",
+            "the contract. Apply value limits after parsing succeeds.",
         )
     reminder = "Keep working syntax. Use plain `let` even for reassigned locals."
     return "\n".join([*messages, reminder])

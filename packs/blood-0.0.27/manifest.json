@@ -20,17 +20,17 @@
     "version_line": "blood 0.0.27 (#fcb6d629, store vintage #b6a0044a)"
   },
   "compiler_sha256": "46658db85fb6f459f9c483be2286b0ebd7692dee026e1f2144df73248adda9cc",
-  "pack_sha256": "9f5bf2e19bcf7a2fec5b8ed79232ea2a6435024b885509dfb1e31e9a2c3c6582",
+  "pack_sha256": "941e3fa3e61a058ad2b3ee69aa74864f4601733f69c7d5ef973d15f07b6e33a5",
   "schema": "blood_toolchain_pack_v1",
   "skill_sha256": {
-    "compact": "d617168193f139627741c7170d2c1476cd3af364b84378d625ad4ba135707af6",
-    "full": "a9c6511900491209a3db0595241fe8b8a95d6065b6c58dbfc7bb2205b0a157d6",
-    "micro": "4b47f57ee16afe583f07a809170892af128ce34fcd6a59d7e34282f45e847dc9"
+    "compact": "4e9933fbd8baa81d4759bd5d01719d428359e1168c92d40518e3434574ab442c",
+    "full": "a61db78bced41bb3e8698752a2929498684028011733078604797980bc8c9b0c",
+    "micro": "d1f2e1aec9ffbc30f3a7accd45bfa7b855441616be2381753b8243a8f7438282"
   },
   "skill_token_estimates": {
-    "compact": 843,
-    "full": 988,
-    "micro": 247
+    "compact": 772,
+    "full": 916,
+    "micro": 221
   },
   "snippet_checks": [
     {

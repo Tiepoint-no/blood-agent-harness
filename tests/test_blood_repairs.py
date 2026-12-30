@@ -1,6 +1,7 @@
 """Whole-file repair guidance stays separate from compiler evidence."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from blood_agent_harness.diagnostics import (
     parse_diagnostics,
 )
 from blood_agent_harness.models import Diagnostic
-from blood_agent_harness.pack import extract_blood_snippets
+from blood_agent_harness.pack import compile_skill_tiers, extract_blood_snippets
 
 
 @pytest.mark.parametrize("version", ["0.0.25", "0.0.26", "0.0.27"])
@@ -64,6 +65,7 @@ def test_overflow_feedback_discloses_no_case_details() -> None:
     diag = Diagnostic("secret.blood", 1, 1, "error", "TEST_FAILED", "integer_overflow")
     msg = blood_test_feedback((diag,), "Process data.")
     assert "before" in msg and "overflow" in msg
+    assert "remaining capacity" in msg and "room / b" in msg
     assert "secret" not in msg
 
 
@@ -210,7 +212,7 @@ def test_parse_repair_separates_parse_errors_from_value_checks() -> None:
     prompt = 'Use std.num.parse_u64 and reject invalid input with "invalid".'
     msg = blood_test_feedback((diag,), prompt)
     assert '"invalid"' in msg and "std.Overflow" in msg and "std.Malformed" in msg
-    assert "private" not in msg
+    assert "private" not in msg and "remaining capacity" not in msg
     assert "std.Overflow" not in blood_test_feedback((diag,), 'Reject with "invalid".')
     assert '"invalid"' not in blood_test_feedback((diag,), "Use std.num.parse_u64.")
 
@@ -222,8 +224,31 @@ def test_numeric_repair_checks_final_transition_without_operands() -> None:
     assert "73" not in msg and "84" not in msg
 
 
-def test_compact_027_guards_arithmetic_and_copies_scalars_directly() -> None:
-    pack = load_pack(Path(__file__).resolve().parents[1] / "packs" / "blood-0.0.27")
+def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    base = root / "packs" / "blood-0.0.27"
+    shipped = load_pack(base)
+    assert shipped.pack_sha256 == "941e3fa3e61a058ad2b3ee69aa74864f4601733f69c7d5ef973d15f07b6e33a5"
+
+    source = root / "pack_sources" / "variants" / "0.0.27-repair"
+    cards = compile_skill_tiers(
+        blood_version=shipped.blood_version,
+        upstream_skill_md=(source / "upstream_skill.md").read_text(encoding="utf-8"),
+        pitfalls_md=(source / "pitfalls.md").read_text(encoding="utf-8"),
+        exemplars_md=(root / "pack_sources/0.0.27/exemplars.md").read_text(encoding="utf-8"),
+    )
+    # Reconstruct the verified variant offline using the original compiler metadata.
+    shutil.copyfile(source / "verified-manifest.json", tmp_path / "manifest.json")
+    for name in ("stdlib_index.json", "diagnostics_map.json"):
+        shutil.copyfile(base / name, tmp_path / name)
+    (tmp_path / "skills").mkdir()
+    for tier, text in cards.items():
+        (tmp_path / "skills" / f"{tier}.md").write_text(text, encoding="utf-8")
+    pack = load_pack(tmp_path)
+    assert pack.pack_sha256 != shipped.pack_sha256
+    assert pack.compiler_sha256 == shipped.compiler_sha256
+    assert pack.capabilities == shipped.capabilities
+    assert pack.snippet_checks and all(check.passed for check in pack.snippet_checks)
     card = pack.skill_for_tier("compact")
     code = "\n".join(extract_blood_snippets(card))
     assert "Vec<u64>" in code and "let value = xs[i]\n" in code
