@@ -1,0 +1,55 @@
+{
+  "blood_version": "0.0.28",
+  "capabilities": {
+    "has_all_errors": true,
+    "has_check": true,
+    "has_guide": true,
+    "has_json_global": true,
+    "has_lint": true,
+    "has_lint_json": true,
+    "has_map": true,
+    "has_native_test": true,
+    "has_read_only_store": true,
+    "has_rewrite": true,
+    "has_show": true,
+    "has_test_timeout": true,
+    "has_verify": false,
+    "has_vm_test": true,
+    "semver": "0.0.28",
+    "supports_frozen": true,
+    "version_line": "blood 0.0.28 (#43475fb3, store vintage #b6a0044a)"
+  },
+  "compiler_sha256": "b08e3888f5d24aa9f7974c3585361fc6866b51a3793bbb1fc89dbab342969eef",
+  "pack_sha256": "673b89ecb5e5efca9c4604f799a90553a575701ae18025771b00e19f1d9b221a",
+  "schema": "blood_toolchain_pack_v1",
+  "skill_sha256": {
+    "compact": "43411c3687e714a663e4aba538fae6263d6be32dc93901c8921bee33c9248225",
+    "full": "228845c0beb9e7b3a78dd2596bf78aa943a6c32a224c635929af08c3d86b5710",
+    "micro": "68ece51ce72f05ea980a2aed00e53a75988105a64075d35839640cb6441d5e32"
+  },
+  "skill_token_estimates": {
+    "compact": 816,
+    "full": 960,
+    "micro": 265
+  },
+  "snippet_checks": [
+    {
+      "message": "",
+      "passed": true,
+      "snippet_index": 1,
+      "source_file": "skills/compact.md"
+    },
+    {
+      "message": "",
+      "passed": true,
+      "snippet_index": 1,
+      "source_file": "skills/full.md"
+    },
+    {
+      "message": "",
+      "passed": true,
+      "snippet_index": 2,
+      "source_file": "skills/full.md"
+    }
+  ]
+}
