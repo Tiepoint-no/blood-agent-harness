@@ -215,7 +215,7 @@ def _match_hint(
     ):
         return (
             "A while loop yields (). Return the required value after the loop. "
-            "Check the state after the last update. Use u64 values directly without .clone()."
+            "Check the state after the last update."
         )
     if code == "unbound_name" and re.match(r"std\.(?:text|num)\.u64_to_str\b", message):
         return 'Format a decimal with interpolation: let text = "$n"'

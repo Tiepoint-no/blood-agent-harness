@@ -193,6 +193,7 @@ def test_unit_loop_hint_requires_a_loop_and_a_unit_result() -> None:
         return parse_diagnostics("", raw)[0].hint
 
     assert "after the loop" in hint("while true {", "()")
+    assert ".clone()" not in hint("while true {", "()")
     assert "after the loop" not in hint("while true {", "str")
     assert "after the loop" not in hint("call()", "()")
 
