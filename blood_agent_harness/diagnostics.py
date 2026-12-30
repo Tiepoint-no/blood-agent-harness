@@ -208,6 +208,15 @@ def _match_hint(
         )
     if code == "old_syntax" and "`let mut`" in message:
         return "Use plain `let` for every local. Locals are mutable by default."
+    if (
+        code == "type_mismatch"
+        and "found `()`" in message
+        and re.match(r"\s*while\b", source_line)
+    ):
+        return (
+            "A while loop yields (). Return the required value after the loop. "
+            "Check the state after the last update. Use u64 values directly without .clone()."
+        )
     if code == "unbound_name" and re.match(r"std\.(?:text|num)\.u64_to_str\b", message):
         return 'Format a decimal with interpolation: let text = "$n"'
     if code == "dot_call" and message.startswith("no method `.slice` on `str`"):
@@ -507,6 +516,7 @@ def _read_source_line(workspace: Path | None, rel_file: str, line_no: int) -> st
 def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str:
     """Keep raw test output in the trajectory. Repeat only public contract labels."""
     messages = []
+    public_reason_failed = False
     for diag in diagnostics:
         if diag.code != "TEST_FAILED":
             continue
@@ -516,10 +526,12 @@ def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str
                 f"Test assertion failed. Check the branch requiring reason {mismatch[1]} "
                 "and its precedence over other failures."
             )
+            public_reason_failed = True
         elif diag.message == "integer_overflow":
             message = (
                 "Integer overflow. Check bounds before arithmetic, including intermediate "
-                "products and unsigned differences. Clamping after overflow is too late."
+                "products and unsigned differences. For unsigned a, b and available room, "
+                "check b != 0 && a > room / b before multiplying. Clamping later is too late."
             )
         elif diag.message == "bounds_check":
             message = (
@@ -528,8 +540,9 @@ def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str
             )
         elif re.fullmatch(r"assertion_failed: -?[0-9]+ != -?[0-9]+", diag.message):
             message = (
-                "Numeric assertion failed. Trace each state change on a small example "
-                "from the public contract. Check initial values, update order and final result."
+                "Numeric assertion failed. Trace a singleton and a full-length example. "
+                "Check the initial state, update order and the state after the last update "
+                "before returning a fallback."
             )
         elif diag.message.startswith("assertion_failed"):
             message = (
@@ -542,14 +555,24 @@ def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str
             messages.append(message)
     if not messages:
         messages.append("Tests failed. Recheck the public task contract and runtime bounds.")
+    if public_reason_failed and "std.num.parse_u64" in prompt:
+        messages.insert(
+            0,
+            "Check both parse failures (std.Malformed and std.Overflow) against "
+            "the contract. Apply limits after parsing succeeds. Guard unsigned sums "
+            "before addition by comparing the addend with the remaining capacity.",
+        )
     reminder = "Keep working syntax. Use plain `let` even for reassigned locals."
     return "\n".join([*messages[:8], reminder])
 
 
+_OLD_BINDING = re.compile(r"\b(?:let\s+mut|var)\s+(\w+)")
+
 _REPAIR_PATTERNS = (
     (
-        re.compile(r"\b(?:let\s+mut|var)\s+\w+"),
-        "Declare every local with plain `let` (even reassigned ones). Keep call-site `mut`.",
+        _OLD_BINDING,
+        "Use plain `let` for all locals, including new ones. Keep call-site `mut`. "
+        "Remove unused locals.",
     ),
     (
         re.compile(r"\busize\b|\bas\s+[ui](?:8|16|32|64)\b"),
@@ -564,7 +587,7 @@ _REPAIR_PATTERNS = (
 
 
 def _repair_hints(path: Path, root: Path) -> list[str]:
-    """Look beyond the first parser error without copying additional source into feedback."""
+    """Scan for repeated mistakes and show only bounded binding names and locations."""
     try:
         lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
     except OSError:
@@ -573,9 +596,14 @@ def _repair_hints(path: Path, root: Path) -> list[str]:
     code = [re.sub(r'"(?:\\.|[^"\\])*"?|//.*', " ", line) for line in lines]
     hints = []
     for pattern, advice in _REPAIR_PATTERNS:
-        hits = [str(i) for i, line in enumerate(code, 1) if pattern.search(line)]
+        hits = [(i, match) for i, line in enumerate(code, 1) if (match := pattern.search(line))]
         if hits:
-            numbers = ", ".join(hits[:8]) + (", ..." if len(hits) > 8 else "")
+            numbers = ", ".join(str(i) for i, _ in hits[:8]) + (", ..." if len(hits) > 8 else "")
+            if pattern is _OLD_BINDING:
+                names = [m[1] for _, m in hits[:8] if len(m[1]) <= 40]
+                if names:
+                    starts = ", ".join(f"`let {n}`" for n in names)
+                    advice += f" Start declarations with {starts}."
             name = path.relative_to(root).as_posix()
             hints.append(f"- {name[-120:]} lines {numbers}: {advice}")
     return hints
