@@ -11,8 +11,8 @@ out=results/blood-0.0.27-repair
 blood-harness pack-build --version 0.0.27 --probe-compiler --verify-snippets \
   --stdlib-index "$base/stdlib_index.json" --diagnostics-map "$base/diagnostics_map.json" \
   --upstream-skill "$src/upstream_skill.md" --pitfalls "$src/pitfalls.md" \
-  --exemplars pack_sources/0.0.27/exemplars.md --out "$out"
-cmp "$src/verified-manifest.json" "$out/manifest.json"
+  --exemplars pack_sources/0.0.27/exemplars.md --out "$out" &&
+cmp "$src/verified-manifest.json" "$out/manifest.json" &&
 blood-harness pack-upgrade --from-pack "$base" --to-pack "$out"
 ```
 
