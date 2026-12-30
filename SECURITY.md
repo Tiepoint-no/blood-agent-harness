@@ -4,7 +4,7 @@
 
 `blood-agent-harness` enforces capability ceiling checks (`package.blood`), protected-file SHA-256 tamper detection, secret-stripped subprocess environments, leading-hyphen flag-injection rejection, and process-group timeout kills (`killpg`).
 
-**These guards do not replace OS-level isolation.** Whenever you evaluate untrusted or LLM-generated code with `blood-harness verify` or `blood-harness run-eval` (especially with `--engine native`, Rust `cargo test`, or Python `pytest`), execute the harness inside an unprivileged, networkless container with a read-only root filesystem and strict CPU/memory limits.
+**These guards do not replace OS-level isolation.** Whenever you evaluate untrusted or LLM-generated code with `blood-harness verify` or `blood-harness run-eval` (especially with `verify --native`, tasks with `requires_native: true`, Rust `cargo test`, or Python `pytest`), execute the harness inside an unprivileged, networkless container with a read-only root filesystem and strict CPU/memory limits.
 
 ## Reporting a Vulnerability
 
