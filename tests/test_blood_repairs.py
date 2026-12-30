@@ -232,10 +232,11 @@ def test_compact_027_guards_arithmetic_and_copies_scalars_directly() -> None:
 
 
 def test_parse_advice_is_shared_across_public_reasons() -> None:
+    reasons = [f'"error{i}"' for i in range(8)]
     failures = tuple(
-        Diagnostic("hidden", 1, 1, "error", "TEST_FAILED", f'assertion_failed: "x" != "{r}"')
-        for r in ("syntax", "range")
+        Diagnostic("hidden", 1, 1, "error", "TEST_FAILED", f'assertion_failed: "x" != {r}')
+        for r in reasons
     )
-    msg = blood_test_feedback(failures, 'Use std.num.parse_u64 with "syntax" or "range".')
-    assert '"syntax"' in msg and '"range"' in msg
+    msg = blood_test_feedback(failures, "Use std.num.parse_u64 with " + ", ".join(reasons))
+    assert all(r in msg for r in reasons)
     assert msg.count("std.Overflow") == 1

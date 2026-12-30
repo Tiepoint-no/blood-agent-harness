@@ -555,15 +555,15 @@ def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str
             messages.append(message)
     if not messages:
         messages.append("Tests failed. Recheck the public task contract and runtime bounds.")
+    messages = messages[:8]
     if public_reason_failed and "std.num.parse_u64" in prompt:
-        messages.insert(
-            0,
+        messages.append(
             "Check both parse failures (std.Malformed and std.Overflow) against "
             "the contract. Apply limits after parsing succeeds. Guard unsigned sums "
             "before addition by comparing the addend with the remaining capacity.",
         )
     reminder = "Keep working syntax. Use plain `let` even for reassigned locals."
-    return "\n".join([*messages[:8], reminder])
+    return "\n".join([*messages, reminder])
 
 
 _OLD_BINDING = re.compile(r"\b(?:let\s+mut|var)\s+(\w+)")
