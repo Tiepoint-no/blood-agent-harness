@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "cases.blood": "namespace task_e01_union\n\ntest \"checks_e01_union\" {\n    assert (try solve([], [])) is .Ok(0)\n    assert (try solve([2, 4], [4, 9])) is .Ok(7)\n    assert (try solve([2, 2, 3, 5], [9, 3, 4, 12])) is .Ok(10)\n    assert (try solve([0, 3, 7], [2, 5, 7])) is .Ok(4)\n    assert (try solve([4, 4], [4, 6])) is .Ok(2)\n    assert (try solve([8], [])) is .Err(Refused { reason: \"shape\" })\n    assert (try solve([7, 5], [8, 4])) is .Err(Refused { reason: \"order\" })\n    assert (try solve([5, 2], [4, 8])) is .Err(Refused { reason: \"range\" })\n    assert (try solve([2, 3], [9, 2])) is .Err(Refused { reason: \"range\" })\n}\n",
+    "package.blood": "Package {\n    name: \"task_e01_union\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solution.blood": "namespace task_e01_union\n\npriv struct Refused { reason: str }\n\npriv fn solve(starts: Vec<u64>, ends: Vec<u64>) -> u64 fails { Refused } {\n    ends.len()\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "E_event_streams",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "Return the length of the union of half-open intervals [starts[i], ends[i]). First refuse unequal vector lengths with \"shape\". Scan in input order. At each index refuse a decreasing start with \"order\", then an end below its start with \"range\". Allow empty intervals, equal starts, nesting and touching endpoints. Empty input gives zero. Use Refused for errors.",
+  "protected_files": [
+    "package.blood",
+    "cases.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace task_e01_union\n\npriv struct Refused { reason: str }\n\npriv fn solve(starts: Vec<u64>, ends: Vec<u64>) -> u64 fails { Refused } {\n    let total: u64 = 0\n    let right: u64 = 0\n    if starts.len() != ends.len() { fail Refused { reason: \"shape\" } }\n    for i in 0..starts.len() {\n        let a = starts[i]\n        let b = ends[i]\n        if i > 0 && a < starts[i-1] { fail Refused { reason: \"order\" } }\n        if b < a { fail Refused { reason: \"range\" } }\n        if a > right { right = a }\n        if b > right {\n            total += b - right\n            right = b\n        }\n    }\n    total\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_e01_union",
+  "title": "Total covered time"
+}

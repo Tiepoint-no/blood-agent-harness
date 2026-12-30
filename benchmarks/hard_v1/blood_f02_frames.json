@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "cases.blood": "namespace task_f02_frames\n\ntest \"checks_f02_frames\" {\n    assert (try solve(\"\")) is .Ok(0)\n    assert (try solve(\"0:,\")) is .Ok(1)\n    assert (try solve(\"3:a,b,0:,1::,\")) is .Ok(3)\n    assert (try solve(\"2:\u00e9,2:xy,\")) is .Ok(2)\n    assert (try solve(\"10:0123456789,\")) is .Ok(1)\n    assert (try solve(\"00:,\")) is .Err(Refused { reason: \"header\" })\n    assert (try solve(\"1:a,:x,\")) is .Err(Refused { reason: \"header\" })\n    assert (try solve(\"1234:\")) is .Err(Refused { reason: \"header\" })\n    assert (try solve(\"3:ab\")) is .Err(Refused { reason: \"short\" })\n    assert (try solve(\"3:abc\")) is .Err(Refused { reason: \"terminator\" })\n    assert (try solve(\"1:\u00e9,\")) is .Err(Refused { reason: \"terminator\" })\n    assert (try solve(\"0:,x\")) is .Err(Refused { reason: \"header\" })\n    assert (try solve(\"2x:ok,\")) is .Err(Refused { reason: \"header\" })\n}\n",
+    "package.blood": "Package {\n    name: \"task_f02_frames\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solution.blood": "namespace task_f02_frames\n\npriv struct Refused { reason: str }\n\npriv fn solve(wire: str) -> u64 fails { Refused } {\n    wire.len()\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "F_text_parsing",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "Return the number of frames in a concatenation of <decimal>:<payload>, frames. The length is one to three ASCII digits, no leading zeros except 0, and counts payload bytes. Payload may include any byte, even comma or colon. Empty stream gives zero. For each frame require a canonical length and colon first (\"header\"), then enough payload bytes (\"short\"), then a comma (\"terminator\"). Stop at the first error with that Refused reason. Do not slice inside UTF-8 characters.",
+  "protected_files": [
+    "package.blood",
+    "cases.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace task_f02_frames\n\npriv struct Refused { reason: str }\n\npriv fn solve(wire: str) -> u64 fails { Refused } {\n    let pos: u64 = 0\n    let count: u64 = 0\n    while pos < wire.len() {\n        let start = pos\n        while pos < wire.len() && std.text.is_ascii_digit(wire.byte(pos)) {\n            pos += 1\n        }\n        if pos == start || pos - start > 3 || pos == wire.len() || wire.byte(pos) != 58 {\n            fail Refused { reason: \"header\" }\n        }\n        if pos - start > 1 && wire.byte(start) == 48 { fail Refused { reason: \"header\" } }\n        let n = std.num.parse_u64(wire[start..pos]) catch {\n            std.Malformed { .. } | std.Overflow {} => fail Refused { reason: \"header\" }\n        }\n        pos += 1\n        if n > wire.len() - pos { fail Refused { reason: \"short\" } }\n        pos += n\n        if pos == wire.len() || wire.byte(pos) != 44 { fail Refused { reason: \"terminator\" } }\n        pos += 1\n        count += 1\n    }\n    count\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_f02_frames",
+  "title": "Length-prefixed stream"
+}

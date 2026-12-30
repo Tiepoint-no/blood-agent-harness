@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "cases.blood": "namespace task_g03_distance\n\ntest \"checks_g03_distance\" {\n    assert (try solve(\"\", \"\", 0)) is .Ok(0)\n    assert (try solve(\"ab\", \"ba\", 2)) is .Ok(2)\n    assert (try solve(\"kitten\", \"sitting\", 3)) is .Ok(3)\n    assert (try solve(\"abc\", \"bc\", 1)) is .Ok(1)\n    assert (try solve(\"\", \"xyz\", 3)) is .Ok(3)\n    assert (try solve(\" a\", \"A\", 2)) is .Ok(2)\n    assert (try solve(\"abc\", \"zabc\", 1)) is .Ok(1)\n    assert (try solve(\"ab\", \"ba\", 1)) is .Err(Refused { reason: \"limit\" })\n    assert (try solve(\"abc\", \"\", 2)) is .Err(Refused { reason: \"limit\" })\n    assert (try solve(\"\u00e9\", \"\u00e9\", 0)) is .Err(Refused { reason: \"ascii\" })\n    assert (try solve(\"a\", \"\u00f1\", 0)) is .Err(Refused { reason: \"ascii\" })\n    assert (try solve(\"\u00e9\", \"1234567890123456789012345\", 0)) is .Err(Refused { reason: \"length\" })\n    assert (try solve(\"123456789012345678901234\", \"\", 24)) is .Ok(24)\n}\n",
+    "package.blood": "Package {\n    name: \"task_g03_distance\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solution.blood": "namespace task_g03_distance\n\npriv struct Refused { reason: str }\n\npriv fn solve(a: str, b: str, limit: u64) -> u64 fails { Refused } {\n    a.len()\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "G_algorithms",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "Compute the minimum number of single-byte insertions, deletions and substitutions to turn a into b. All cost one, identical bytes cost zero, swaps are not a single edit. Return the distance unless greater than limit, then refuse with \"limit\". First refuse either string longer than 24 bytes with \"length\", then any non-ASCII byte with \"ascii\". Case and spaces matter. Use Refused.",
+  "protected_files": [
+    "package.blood",
+    "cases.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace task_g03_distance\n\npriv struct Refused { reason: str }\n\npriv fn solve(a: str, b: str, limit: u64) -> u64 fails { Refused } {\n    if a.len() > 24 || b.len() > 24 { fail Refused { reason: \"length\" } }\n    for i in 0..a.len() {\n        if a.byte(i) > 127 { fail Refused { reason: \"ascii\" } }\n    }\n    for i in 0..b.len() {\n        if b.byte(i) > 127 { fail Refused { reason: \"ascii\" } }\n    }\n    let width = b.len() + 1\n    let dist: Vec<u64> = []\n    for j in 0..width { dist.push(j) }\n    for i in 0..a.len() {\n        dist.push(i + 1)\n        for j in 0..b.len() {\n            let diag = i * width + j\n            let n = dist[diag]\n            if a.byte(i) != b.byte(j) { n += 1 }\n            if dist[diag+1] + 1 < n { n = dist[diag+1] + 1 }\n            if dist[diag+width] + 1 < n { n = dist[diag+width] + 1 }\n            dist.push(n)\n        }\n    }\n    let answer = dist[dist.len()-1]\n    if answer > limit { fail Refused { reason: \"limit\" } }\n    answer\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_g03_distance",
+  "title": "Bounded edit distance"
+}

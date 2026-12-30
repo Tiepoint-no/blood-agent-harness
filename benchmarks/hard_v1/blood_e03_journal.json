@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "cases.blood": "namespace task_e03_journal\n\ntest \"checks_e03_journal\" {\n    assert (try solve([])) is .Ok(0)\n    assert (try solve([3, 7])) is .Ok(6)\n    assert (try solve([3, 0, 5, 0, 8, 1, 2])) is .Ok(1)\n    assert (try solve([0, 4, 0, 9, 2, 1, 3])) is .Ok(3)\n    assert (try solve([0, 5, 1, 0, 4, 2, 6])) is .Ok(7)\n    assert (try solve([0, 0, 0, 6, 1, 2, 1])) is .Ok(0)\n    assert (try solve([1, 0])) is .Err(Refused { reason: \"close\" })\n    assert (try solve([0, 1, 2])) is .Err(Refused { reason: \"close\" })\n    assert (try solve([0, 0, 1])) is .Err(Refused { reason: \"open\" })\n}\n",
+    "package.blood": "Package {\n    name: \"task_e03_journal\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solution.blood": "namespace task_e03_journal\n\npriv struct Refused { reason: str }\n\npriv fn solve(ops: Vec<u64>) -> u64 fails { Refused } {\n    ops.len()\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "E_event_streams",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "Start at balance zero. For each code in order, 0 opens a nested savepoint of the current balance, 1 commits the innermost savepoint keeping changes, 2 rolls it back restoring its saved balance, and n >= 3 credits n - 2. Commit and rollback each close exactly one savepoint. An outer rollback also undoes inner commits. Refuse an unmatched close immediately with \"close\" or any still open savepoint at end with \"open\". Otherwise return the final balance. Assume credits sum to a u64. Use Refused for errors.",
+  "protected_files": [
+    "package.blood",
+    "cases.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace task_e03_journal\n\npriv struct Refused { reason: str }\n\npriv fn solve(ops: Vec<u64>) -> u64 fails { Refused } {\n    let saved: Vec<u64> = []\n    let parents: Vec<u64> = []\n    let top: u64 = 0\n    let balance: u64 = 0\n    for op in ops {\n        if op == 0 {\n            saved.push(balance)\n            parents.push(top)\n            top = saved.len()\n        } else if op <= 2 {\n            if top == 0 { fail Refused { reason: \"close\" } }\n            if op == 2 { balance = saved[top-1] }\n            top = parents[top-1]\n        } else {\n            balance += op - 2\n        }\n    }\n    if top != 0 { fail Refused { reason: \"open\" } }\n    balance\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_e03_journal",
+  "title": "Nested savepoint journal"
+}

@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "cases.blood": "namespace task_f01_csv\n\ntest \"checks_f01_csv\" {\n    assert (try solve(\"\")) is .Ok(0)\n    assert (try solve(\",,\")) is .Ok(0)\n    assert (try solve(\"\\\"a,b\\\",x\")) is .Ok(3)\n    assert (try solve(\"\\\"a\\\"\\\"b\\\",cc\")) is .Ok(3)\n    assert (try solve(\"\\\"\\\"\\\"\\\"\")) is .Ok(1)\n    assert (try solve(\"\\\"\\\",\u00e9\")) is .Ok(2)\n    assert (try solve(\"abc,,\\\"x\\\"\")) is .Ok(3)\n    assert (try solve(\"a\\\"b\")) is .Err(Refused { reason: \"quote\" })\n    assert (try solve(\"\\\"x\\\" y\")) is .Err(Refused { reason: \"tail\" })\n    assert (try solve(\"x,\\\"a\\\"\\\"\")) is .Err(Refused { reason: \"open\" })\n    assert (try solve(\"\\\"x\\\",z\\\"q\")) is .Err(Refused { reason: \"quote\" })\n}\n",
+    "package.blood": "Package {\n    name: \"task_f01_csv\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solution.blood": "namespace task_f01_csv\n\npriv struct Refused { reason: str }\n\npriv fn solve(row: str) -> u64 fails { Refused } {\n    row.len()\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "F_text_parsing",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "For one comma-separated row without line breaks return the longest decoded field length in UTF-8 bytes. Empty fields are legal. A quoted field starts with a double quote at field start, allows commas and decodes each doubled quote inside to one byte. Its closing quote must be followed by comma or end. Scan left to right. Use Refused reason \"quote\" for a quote inside an unquoted field, \"tail\" for data after a closing quote and \"open\" for an unclosed field.",
+  "protected_files": [
+    "package.blood",
+    "cases.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace task_f01_csv\n\npriv struct Refused { reason: str }\n\npriv fn solve(row: str) -> u64 fails { Refused } {\n    let best: u64 = 0\n    let size: u64 = 0\n    let quoted = false\n    let closed = false\n    for i in 0..row.len() {\n        let b = row.byte(i)\n        if quoted {\n            if b == 34 {\n                quoted = false\n                closed = true\n            } else { size += 1 }\n        } else if b == 44 {\n            if size > best { best = size }\n            size = 0\n            closed = false\n        } else if b == 34 {\n            if closed {\n                size += 1\n            } else if size > 0 { fail Refused { reason: \"quote\" } }\n            quoted = true\n            closed = false\n        } else {\n            if closed { fail Refused { reason: \"tail\" } }\n            size += 1\n        }\n    }\n    if quoted { fail Refused { reason: \"open\" } }\n    if size > best { best = size }\n    best\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_f01_csv",
+  "title": "Longest decoded field"
+}

@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "cases.blood": "namespace task_e04_bucket\n\ntest \"checks_e04_bucket\" {\n    assert (try solve([], [], 0, 0)) is .Ok(0)\n    assert (try solve([0, 0, 1, 2], [4, 3, 2, 3], 5, 2)) is .Ok(3)\n    assert (try solve([0, 1, 2], [4, 4, 3], 4, 1)) is .Ok(1)\n    assert (try solve([1, 1, 1], [9, 3, 2], 5, 0)) is .Ok(2)\n    assert (try solve([0, 3], [0, 1], 0, 2)) is .Ok(1)\n    assert (try solve([0, 10, 10], [4, 4, 1], 4, 1)) is .Ok(2)\n    assert (try solve([0, 9223372036854775808], [5, 5], 5, 2)) is .Ok(2)\n    assert (try solve([3, 1], [1], 2, 1)) is .Err(Refused { reason: \"shape\" })\n    assert (try solve([0, 4, 3], [1, 2, 3], 1, 0)) is .Err(Refused { reason: \"order\" })\n}\n",
+    "package.blood": "Package {\n    name: \"task_e04_bucket\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solution.blood": "namespace task_e04_bucket\n\npriv struct Refused { reason: str }\n\npriv fn solve(times: Vec<u64>, costs: Vec<u64>, cap: u64, rate: u64) -> u64 fails { Refused } {\n    costs.len()\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "E_event_streams",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "A bucket starts full with cap tokens at time 0. Before each request add elapsed time times rate, saturating at cap even if the product would exceed u64. Admit and deduct the cost only when affordable. Rejected requests consume nothing. Process ties in order, including zero costs. Return the number admitted. First refuse unequal lengths with \"shape\", then decreasing timestamps with \"order\". Use Refused for errors.",
+  "protected_files": [
+    "package.blood",
+    "cases.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace task_e04_bucket\n\npriv struct Refused { reason: str }\n\npriv fn solve(times: Vec<u64>, costs: Vec<u64>, cap: u64, rate: u64) -> u64 fails { Refused } {\n    if times.len() != costs.len() { fail Refused { reason: \"shape\" } }\n    let prev: u64 = 0\n    let left = cap\n    let count: u64 = 0\n    for i in 0..times.len() {\n        if times[i] < prev { fail Refused { reason: \"order\" } }\n        let dt = times[i] - prev\n        prev = times[i]\n        if rate > 0 && dt > (cap - left) / rate {\n            left = cap\n        } else {\n            left += dt * rate\n        }\n        if costs[i] <= left {\n            count += 1\n            left -= costs[i]\n        }\n    }\n    count\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_e04_bucket",
+  "title": "Saturating admission counter"
+}

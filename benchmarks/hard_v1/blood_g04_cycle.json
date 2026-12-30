@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "cases.blood": "namespace task_g04_cycle\n\ntest \"checks_g04_cycle\" {\n    assert (try solve([0], 0)) is .Ok(1)\n    assert (try solve([1, 2, 3, 1], 0)) is .Ok(3)\n    assert (try solve([1, 2, 3, 0], 2)) is .Ok(4)\n    assert (try solve([7, 2, 1, 4], 1)) is .Ok(2)\n    assert (try solve([3, 2, 3, 3], 1)) is .Ok(1)\n    assert (try solve([1, 0, 3, 4, 2], 4)) is .Ok(3)\n    assert (try solve([], 0)) is .Err(Refused { reason: \"start\" })\n    assert (try solve([0], 1)) is .Err(Refused { reason: \"start\" })\n    assert (try solve([1, 2], 0)) is .Err(Refused { reason: \"exit\" })\n    assert (try solve([1, 7], 0)) is .Err(Refused { reason: \"edge\" })\n    assert (try solve([3, 0], 1)) is .Err(Refused { reason: \"edge\" })\n}\n",
+    "package.blood": "Package {\n    name: \"task_g04_cycle\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solution.blood": "namespace task_g04_cycle\n\npriv struct Refused { reason: str }\n\npriv fn solve(edges: Vec<u64>, start: u64) -> u64 fails { Refused } {\n    edges.len()\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "G_algorithms",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "Vertices are numbered from zero. Follow edges[i] from start until a vertex repeats. Return the number of vertices in that cycle, excluding the initial tail. Refuse a start outside the vector with \"start\". While walking, a successor equal to edges.len() means termination without a cycle (\"exit\"), and a larger successor means \"edge\". Ignore unreachable entries. Use Refused. At most 64 vertices.",
+  "protected_files": [
+    "package.blood",
+    "cases.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace task_g04_cycle\n\npriv struct Refused { reason: str }\n\npriv fn solve(edges: Vec<u64>, start: u64) -> u64 fails { Refused } {\n    if start >= edges.len() { fail Refused { reason: \"start\" } }\n    let seen: Vec<u64> = []\n    let node = start\n    for step in 0..(edges.len()+1) {\n        if node == edges.len() { fail Refused { reason: \"exit\" } }\n        if node > edges.len() { fail Refused { reason: \"edge\" } }\n        for i in 0..step {\n            if seen[i] == node { return step - i }\n        }\n        seen.push(node)\n        node = edges[node]\n    }\n    fail Refused { reason: \"exit\" }\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_g04_cycle",
+  "title": "Cycle length of a successor chain"
+}

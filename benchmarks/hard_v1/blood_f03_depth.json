@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "cases.blood": "namespace task_f03_depth\n\ntest \"checks_f03_depth\" {\n    assert (try solve(\"\")) is .Ok(0)\n    assert (try solve(\"(a)(b(c))\")) is .Ok(2)\n    assert (try solve(\"(\\\"(\\\")\")) is .Ok(1)\n    assert (try solve(\"\\\"a\\\\\\\"))\\\"()\")) is .Ok(1)\n    assert (try solve(\"\\\"\\\\\\\\\\\"((()))\")) is .Ok(3)\n    assert (try solve(\"\\\\()\")) is .Ok(1)\n    assert (try solve(\")\\\"\")) is .Err(Refused { reason: \"close\" })\n    assert (try solve(\"(\\\"a\\\\\")) is .Err(Refused { reason: \"escape\" })\n    assert (try solve(\"(\\\"a\")) is .Err(Refused { reason: \"string\" })\n    assert (try solve(\"(()\")) is .Err(Refused { reason: \"open\" })\n    assert (try solve(\"\\\"(())\\\"\")) is .Ok(0)\n}\n",
+    "package.blood": "Package {\n    name: \"task_f03_depth\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solution.blood": "namespace task_f03_depth\n\npriv struct Refused { reason: str }\n\npriv fn solve(text: str) -> u64 fails { Refused } {\n    text.len()\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "F_text_parsing",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "Return maximum nesting depth of parentheses outside double-quoted strings. Inside strings only, backslash escapes the next byte unconditionally. Ignore other bytes. Refuse an unmatched closing parenthesis immediately with \"close\". At end check in order for a trailing escape inside a string (\"escape\"), an unclosed string (\"string\"), then unclosed parentheses (\"open\"). Use Refused.",
+  "protected_files": [
+    "package.blood",
+    "cases.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace task_f03_depth\n\npriv struct Refused { reason: str }\n\npriv fn solve(text: str) -> u64 fails { Refused } {\n    let inside = false\n    let escape = false\n    let depth: u64 = 0\n    let high: u64 = 0\n    for i in 0..text.len() {\n        let b = text.byte(i)\n        if escape {\n            escape = false\n        } else if inside && b == 92 {\n            escape = true\n        } else if b == 34 {\n            inside = !inside\n        } else if !inside && b == 40 {\n            depth += 1\n            if depth > high { high = depth }\n        } else if !inside && b == 41 {\n            if depth == 0 { fail Refused { reason: \"close\" } }\n            depth -= 1\n        }\n    }\n    if escape { fail Refused { reason: \"escape\" } }\n    if inside { fail Refused { reason: \"string\" } }\n    if depth > 0 { fail Refused { reason: \"open\" } }\n    high\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_f03_depth",
+  "title": "Expression depth outside string literals"
+}
