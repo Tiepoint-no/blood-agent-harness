@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "blood-agent-harness"
-version = "0.2.0"
+version = "0.3.0"
 description = "Version-adaptive compiler-in-the-loop agent harness and benchmark suite for the Blood programming language"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -24,6 +24,12 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
 ]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Tiepoint-no/blood-agent-harness"
+Repository = "https://github.com/Tiepoint-no/blood-agent-harness"
+Issues = "https://github.com/Tiepoint-no/blood-agent-harness/issues"
+Changelog = "https://github.com/Tiepoint-no/blood-agent-harness/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = [
