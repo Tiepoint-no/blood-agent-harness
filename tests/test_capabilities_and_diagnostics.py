@@ -317,3 +317,14 @@ def test_plain_query_v2_check_preserves_location_and_repair_hint() -> None:
     assert diag.code == "old_syntax"
     assert "mutable by default" in diag.hint
     assert "query-v2" not in diag.message
+
+
+def test_plain_ownership_failure_keeps_the_compiler_remedy() -> None:
+    diag, = parse_diagnostics(
+        "",
+        "[lower] unsupported ownership: keep a copy instead (`.clone()`) "
+        "at solver.blood:8:5 (expr 5)\n  --> solver.blood:8:5\n  |\n8 | for p in paths {",
+    )
+    assert (diag.file, diag.line, diag.column) == ("solver.blood", 8, 5)
+    assert ".clone()" in diag.message
+    assert "for p in paths" not in diag.message

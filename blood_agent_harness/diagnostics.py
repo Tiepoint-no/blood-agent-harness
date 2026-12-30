@@ -438,11 +438,12 @@ def parse_diagnostics(
     if not found:
         found.extend(_parse_blood_test_failures(combined, diagnostics_map))
 
-    # Older packs invoke plain check. Its rejected diagnostics have the same
+    # Older packs invoke plain check. Its compiler diagnostics have the same
     # multiline layout as the strings inside a query-v2 JSON envelope.
     if not found:
-        for block in re.split(r"(?m)(?=^\[[^\]\n]+\] rejected )", combined):
-            if not _QUERY_V2_HEADER_RE.match(block.partition("\n")[0]):
+        header = r"^\[[^\]\n]+\] (?:rejected |unsupported ownership:)"
+        for block in re.split(f"(?={header})", combined, flags=re.MULTILINE):
+            if not re.match(header, block):
                 continue
             diag = _parse_query_v2_string(block, workspace, diagnostics_map)
             if diag is not None:
