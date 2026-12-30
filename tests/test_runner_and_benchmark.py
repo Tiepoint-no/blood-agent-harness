@@ -432,20 +432,21 @@ def test_verifier_preflight_scanner_and_long_stdout_infra_bucket(tmp_path: Path,
     assert py_chk["all_valid"] is True
 
 
-def test_suite_v1_blood_contracts_are_explicit_and_reproducible(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_suite_v1_blood_contracts_are_explicit_and_reproducible(tmp_path: Path) -> None:
     import re
+    import runpy
+    import shutil
 
-    from scripts import build_suite_v1
-
-    monkeypatch.setattr(build_suite_v1, "SUITE_DIR", tmp_path)
-    build_suite_v1.main()
-    suite = Path(__file__).resolve().parents[1] / "benchmarks" / "suite_v1"
+    root = Path(__file__).resolve().parents[1]
+    script = Path("scripts/build_suite_v1.py")
+    (tmp_path / script.parent).mkdir()
+    shutil.copyfile(root / script, tmp_path / script)
+    runpy.run_path(str(tmp_path / script), run_name="__main__")
+    suite = root / "benchmarks" / "suite_v1"
     files = sorted(suite.glob("blood_*.json"))
     assert len(files) == 30
     for path in files:
-        assert (tmp_path / path.name).read_bytes() == path.read_bytes()
+        assert (tmp_path / path.relative_to(root)).read_bytes() == path.read_bytes()
         task = json.loads(path.read_text())
         code = [*task["reference_files"].values()]
         code.extend(task["baseline_files"][p] for p in task["protected_files"])
