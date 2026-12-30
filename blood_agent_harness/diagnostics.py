@@ -499,6 +499,11 @@ def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str
                 f"Test assertion failed. Check the branch requiring reason {mismatch[1]} "
                 "and its precedence over other failures."
             )
+        elif diag.message == "integer_overflow":
+            message = (
+                "Integer overflow. Check bounds before arithmetic, including intermediate "
+                "products and unsigned differences. Clamping after overflow is too late."
+            )
         elif diag.message.startswith("assertion_failed"):
             message = (
                 "Test assertion failed. Check success versus failure, exact return values, "
@@ -513,16 +518,56 @@ def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str
     return "\n".join(messages[:8])
 
 
+_REPAIR_PATTERNS = (
+    (
+        re.compile(r"\b(?:let\s+mut|var)\s+\w+"),
+        "Declare every local with plain `let` (even reassigned ones). Keep call-site `mut`.",
+    ),
+    (
+        re.compile(r"\busize\b|\bas\s+[ui](?:8|16|32|64)\b"),
+        "Use u64 indices directly as xs[i]. Remove Rust casts. Widen bytes with .to_u64().",
+    ),
+    (
+        re.compile(r"\.pop\s*\(\s*\)"),
+        "Check every Vec.pop() for std.NotFound, even after a length guard. "
+        "Use a typed `std.NotFound {}` catch arm. Keep the signature unchanged.",
+    ),
+)
+
+
+def _repair_hints(path: Path, root: Path) -> list[str]:
+    """Look beyond the first parser error without copying additional source into feedback."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return []
+    # Skip quoted text and line comments when looking for ported syntax.
+    code = [re.sub(r'"(?:\\.|[^"\\])*"?|//.*', " ", line) for line in lines]
+    hints = []
+    for pattern, advice in _REPAIR_PATTERNS:
+        hits = [str(i) for i, line in enumerate(code, 1) if pattern.search(line)]
+        if hits:
+            numbers = ", ".join(hits[:8]) + (", ..." if len(hits) > 8 else "")
+            name = path.relative_to(root).as_posix()
+            hints.append(f"- {name[-120:]} lines {numbers}: {advice}")
+    return hints
+
+
 def blood_compiler_feedback(
     diagnostics: tuple[Diagnostic, ...], workspace: Path, editable_files: frozenset[str]
 ) -> str:
     """Only attach source context for the files shown to the model."""
-    editable = {(workspace / name).resolve() for name in editable_files}
+    root = workspace.resolve()
+    editable = {(root / name).resolve() for name in editable_files}
     visible = []
+    sources: list[Path] = []
     for diag in diagnostics:
         try:
-            if (workspace / diag.file).resolve() in editable:
+            path = (root / diag.file).resolve()
+            if path in editable and path.is_relative_to(root):
                 visible.append(diag)
+                if len(sources) < 3 and path not in sources:
+                    sources.append(path)
         except (OSError, RuntimeError, ValueError):
             continue
     if not visible:
@@ -530,7 +575,13 @@ def blood_compiler_feedback(
             "Compilation failed outside the editable source or without a location. "
             "Check the original namespace, visibility, function signatures and effects."
         )
-    return compress_diagnostics(tuple(visible), workspace=workspace)
+    hints = [hint for path in sources for hint in _repair_hints(path, root)]
+    if not hints:
+        return compress_diagnostics(tuple(visible), workspace=workspace)
+    prefix = "Whole-file checks before resubmitting:\n" + "\n".join(hints[:3]) + "\n"
+    return prefix + compress_diagnostics(
+        tuple(visible), workspace=workspace, context_radius=1, max_chars=3200 - len(prefix)
+    )
 
 
 def compress_diagnostics(

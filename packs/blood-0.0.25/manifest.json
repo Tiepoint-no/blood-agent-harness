@@ -20,16 +20,16 @@
     "version_line": "blood 0.0.25 (store vintage #e480e909)"
   },
   "compiler_sha256": "50913458f1b8177e8a094bb49efec55f5c7d13c6fedd06feef828207a2eba1c6",
-  "pack_sha256": "f953dec37af361cfbbac869832f11611c7dcbd70cf8e9e2a16f1a6e9727c6732",
+  "pack_sha256": "dcfb120ab1db63c1416c3b737b9781bc6c2d09d9fa9ce72c132a008e7cdaa1a9",
   "schema": "blood_toolchain_pack_v1",
   "skill_sha256": {
-    "compact": "38850029777b4deea9968a0d6214026d0574ba2f93b08e12500413285bb4255e",
-    "full": "fa03159be80cc45ab82be9290841cc64aa6ac01f1db20ab7fc5fff4b955b1d44",
+    "compact": "78e0e6d7a345a53fc2bc3106f7fb2f367ba50d44006d05ce3ed20347f6188fe9",
+    "full": "d8dffb226d8f938158265b9ed9466d7af33f1b7dba6728a9d9ca9a6d36aac2d1",
     "micro": "aad15bb440dd0b340358409a4c000efbc830e217f667aa9640aeaef31dd339fd"
   },
   "skill_token_estimates": {
-    "compact": 837,
-    "full": 1010,
+    "compact": 961,
+    "full": 1134,
     "micro": 236
   },
   "snippet_checks": [

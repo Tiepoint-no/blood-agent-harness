@@ -12,7 +12,7 @@
 
 ## Editing Blood
 
-Keep the original namespace, visibility, declarations, function names, parameter types, return type and effects. Replace the faulty body. Output the entire editable file, including unchanged declarations, in one `blood file=PATH` fence per file. Use the exact path supplied. Leave tests, package and toolchain untouched. No prose or shell commands.
+Preserve the namespace, declarations, signature, effects and editable path. Return only complete `blood file=PATH` blocks with a closing fence. Keep code short. Leave tests and package unchanged.
 
 ### Checked syntax
 
@@ -39,6 +39,19 @@ priv fn labels(rows: Vec<str>) -> Vec<str> fails { Fault } {
     out
 }
 
+priv fn latest(samples: Vec<u64>) -> u64 fails { Fault } {
+    let kept: Vec<u64> = []
+    let i: u64 = 0
+    while i < samples.len() {
+        let n = samples[i]
+        if n > 0 { kept.push(n) }
+        i += 1
+    }
+    kept.pop() catch {
+        std.NotFound {} => fail Fault { detail: "empty" }
+    }
+}
+
 priv fn spaces(s: str) -> u64 {
     let count: u64 = 0
     for i in 0..s.len() {
@@ -48,11 +61,13 @@ priv fn spaces(s: str) -> u64 {
 }
 ```
 
-- Write one statement per line. A function ends with its value. Use `return value` to exit early. Locals use `let` even when reassigned. Conditions use `&&`, `||`, `!`. Check unsigned bounds before subtracting.
-- For `-> T fails { E }`, yield a T directly or write `fail E { field: value }`. A declared failure must be possible. Use `?` to propagate a compatible failure. A catch arm yields the success type or fails. Keep error names, fields and reason strings exact.
-- A str uses byte offsets. Use `s.byte(i)` for a u8, `s[a..b]` at UTF-8 boundaries, `s.len()`, `s.trim()`, `s.contains(t)`, `s.starts_with(t)`, `s.ends_with(t)`, `s.split(t)` (Vec<str>), `std.text.ascii_lower_str(s)`, `std.text.is_ascii_digit(b)`. Strings use double quotes. Use `"$n"` for decimal and `"${row.name}"` for expressions. Append with `s.push(t)`.
-- Index a vector only after a length check. Iterate directly with `for x in xs`. Use `let seen: Set<str> = Set.new()` and `seen.insert(x.clone())` (bool). Avoid iterator chains, imports, references and invented methods.
-- When repairing, fix the earliest syntax or name error first. An unknown function in tests often means the implementation lost its namespace or declaration. For an assertion failure, trace the failing input, boundary and exact expected result. Reissue the complete corrected file.
+- Declare EVERY local with plain `let`, including reassigned counters and growing vectors. Use one statement per line. End a function with its value or exit early with `return value`. Use `&&`, `||`, `!`.
+- Lengths, offsets and indices are u64. Use `xs[i]` directly after checking bounds. For tables, append cells in order to a flat vector and read `cells[row * width + col]`. No usize or cast operator.
+- Guard unsigned arithmetic BEFORE evaluating it. Check subtraction order, compare an addend to remaining capacity, and for a nonzero factor compare against capacity divided by that factor before multiplying.
+- For `-> T fails { E }`, yield T directly or `fail E { field: value }`. A declared failure must be possible. Use `?` only for compatible failures. Every Vec pop can raise std.NotFound even after a length check. Catch it and translate to an allowed error. Use typed catch arms and exact public reason strings.
+- A str uses byte offsets. Use `s.byte(i)` for u8 and `s.byte(i).to_u64()` for arithmetic. Slice `s[a..b]` only at UTF-8 boundaries. Use `s.len()`, `s.trim()`, `s.contains(t)`, `s.starts_with(t)`, `s.ends_with(t)`, `s.split(t)` (Vec<str>), `std.text.ascii_lower_str(s)`, `std.text.is_ascii_digit(b)`. Use `"$n"` for decimal and `"${row.name}"` for expressions. Append with `s.push(t)`.
+- Use `let seen: Set<str> = Set.new()` and `seen.insert(x.clone())` (bool). Avoid iterator chains and invented methods.
+- Before sending, check EVERY binding uses plain `let`, every index uses u64 directly and every fallible call is handled. Fix all occurrences in one repair. Omit commentary and unused locals. Return the complete file with its closing fence.
 
 ## Idiomatic Blood 0.0.26 Exemplars
 
