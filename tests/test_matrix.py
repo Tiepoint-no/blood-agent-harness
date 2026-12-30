@@ -1,6 +1,7 @@
 """Matrix tests use a fake gateway and never compile model output."""
 
 import json
+import runpy
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -231,3 +232,54 @@ def test_real_cli_with_fake_transport(tmp_path, monkeypatch):
     summary = json.loads((tmp_path / "report/raw_t1.summary.json").read_text())
     assert summary["summary"]["total_tasks"] == 1
     assert summary["summary"]["pass_at_1"] == 0
+
+
+def test_only_explicit_cap_can_be_scored(setup, monkeypatch):
+    run, _ = setup
+    client = Service("client", "code", "m", [], 4096)
+    proc = Mock(
+        return_value=Mock(
+            returncode=1, stdout="", stderr="client: Response truncated at max_tokens\n"
+        )
+    )
+    monkeypatch.setattr("subprocess.run", proc)
+    with pytest.raises(Interrupted, match="output limit"):
+        client.complete([])
+    run.service = Service("client", "code", "m", [], 4096, record_limit=True)
+    run.service.ready = Mock()
+    run.run(["compact_t4"])
+    run.run(["compact_t4"])
+    assert proc.call_count == 3
+    summary = json.loads((run.root / "compact_t4.summary.json").read_text())
+    assert summary["output_limited"] == 2
+    assert summary["summary"]["pass_at_k"] == 0
+    assert summary["summary"]["bucket_counts"]["format_or_protocol"] == 2
+    proc.return_value = Mock(returncode=1, stderr="private client log")
+    with pytest.raises(Interrupted, match="client exit 1") as err:
+        run.service.complete([])
+    assert "private" not in str(err.value)
+
+
+def test_empty_catalog_is_reported_without_echoing_stderr(monkeypatch):
+    service = Service("client", "code", "m", [], 4096)
+    proc = Mock(return_value=Mock(returncode=1, stderr="client: Pair unavailable or reloading\n"))
+    monkeypatch.setattr("subprocess.run", proc)
+    with pytest.raises(Interrupted, match="roster"):
+        service.ready()
+
+
+def test_comparison_recounts_explicit_caps_and_rejects_drift(setup):
+    from blood_agent_harness.matrix import OutputLimit
+
+    run, service = setup
+    service.complete.side_effect = OutputLimit
+    run.run(["compact_t4"])
+    recount = runpy.run_path(str(ROOT / "scripts/compare_matrix.py"))["recount"]
+    tasks = {task.task_id: task.to_dict() for task in run.tasks}
+    assert recount(tasks, run.root, "compact_t4")["output_limited"] == len(tasks)
+    path = run.root / "compact_t4.summary.json"
+    summary = json.loads(path.read_text())
+    summary["output_limited"] = 0
+    path.write_text(json.dumps(summary))
+    with pytest.raises(ValueError, match="summary disagrees"):
+        recount(tasks, run.root, "compact_t4")

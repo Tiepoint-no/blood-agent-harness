@@ -29,6 +29,13 @@ class Interrupted(RuntimeError):
     """Stop the run without turning service failures into model scores."""
 
 
+class OutputLimit(RuntimeError):
+    """The client explicitly identified a length-limited completion."""
+
+
+LIMIT_MESSAGE = "Response truncated at max_tokens"
+
+
 def encode(value):
     return json.dumps(value, sort_keys=True, allow_nan=False, ensure_ascii=False)
 
@@ -49,13 +56,16 @@ def read(path):
 
 
 class Service:
-    def __init__(self, client, role, model, required, tokens):
+    def __init__(self, client, role, model, required, tokens, *, record_limit=False):
         self.client = client
         self.model = model
         self.role = role
         self.tokens = tokens
         self.required = sorted(set([model, *required]))
-        self.identity = dict(model=model, role=role, required=self.required, tokens=tokens)
+        self.record_limit = record_limit
+        self.identity = dict(
+            model=model, role=role, required=self.required, tokens=tokens, record_limit=record_limit
+        )
 
     def invoke(self, args, data=None):
         try:
@@ -68,6 +78,15 @@ class Service:
                 check=False,
             )
             if p.returncode:
+                message = p.stderr.strip().partition(": ")[2]
+                if message == LIMIT_MESSAGE and data is not None and not p.stdout.strip():
+                    if self.record_limit:
+                        raise OutputLimit
+                    raise Interrupted("Client reported output limit")
+                if message == "Pair unavailable or reloading":
+                    raise Interrupted("Required model roster unavailable")
+                if message == "Gateway transport or credential unavailable":
+                    raise Interrupted("Client transport or enrollment unavailable")
                 status = re.search(r"HTTP (\d{3})\b", p.stderr)
                 reason = status[0] if status else f"client exit {p.returncode}"
                 raise Interrupted(f"Gateway unavailable ({reason})")
@@ -136,9 +155,15 @@ class CheckpointClient:
                 raise Interrupted("Corrupt turn checkpoint") from exc
             if row["request"] != request:
                 raise Interrupted("Prompt changed while restoring a trial")
+            if row.get("limit") is True:
+                raise ValueError(LIMIT_MESSAGE)
             return row["reply"]
         try:
             reply = self.service.complete(messages)
+        except OutputLimit as exc:
+            save(path, dict(request=request, limit=True))
+            # The repair loop terminates a malformed answer without a retry.
+            raise ValueError(LIMIT_MESSAGE) from exc
         except (ValueError, TimeoutError) as exc:
             raise Interrupted("Client unavailable") from exc
         try:
@@ -260,6 +285,14 @@ class Matrix:
                     blood_version=self.pack.blood_version,
                     pack_sha256=self.pack.pack_sha256,
                     run_sha256=fingerprint,
+                    output_limited=sum(
+                        any(
+                            d["message"] == LIMIT_MESSAGE
+                            and d["code"] == "PROTOCOL_MALFORMED_RESPONSE"
+                            for d in t["diagnostics"]
+                        )
+                        for t in trajectories
+                    ),
                     summary=summary.to_dict(),
                 )
             )
@@ -273,6 +306,7 @@ def main():
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--require-model", action="append", default=[])
     parser.add_argument("--cells", nargs="+", choices=CELLS, default=list(CELLS))
+    parser.add_argument("--record-output-limit", action="store_true")
     parser.add_argument("--max-tokens", type=int, default=4096)
     args = parser.parse_args()
     client = shutil.which(args.client)
@@ -282,7 +316,14 @@ def main():
     pack = load_pack(Path(args.pack))
     if any(t.language == "blood" and t.blood_version != pack.blood_version for t in tasks):
         parser.error("Task and pack versions differ")
-    service = Service(client, args.role, args.model, args.require_model, args.max_tokens)
+    service = Service(
+        client,
+        args.role,
+        args.model,
+        args.require_model,
+        args.max_tokens,
+        record_limit=args.record_output_limit,
+    )
     sources = {p.name: sha256_file(p) for p in Path(__file__).parent.glob("*.py")}
     pin = digest([sources, os.path.realpath(client), sha256_file(Path(client)), args.image])
     verifier = isolated_verifier(pack, args.image)

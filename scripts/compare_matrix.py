@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from blood_agent_harness import load_tasks
-from blood_agent_harness.matrix import CELLS
+from blood_agent_harness.matrix import CELLS, LIMIT_MESSAGE
 
 
 def recount(tasks, directory, cell):
@@ -31,8 +31,14 @@ def recount(tasks, directory, cell):
         raise ValueError(f"{directory}: incomplete or mismatched task set")
     counts = defaultdict(lambda: dict(tasks=0, pass_at_1=0, pass_at_k=0))
     buckets = Counter()
+    limits = 0
     for name, rows in trials.items():
         last = rows[-1]
+        limited = last["failure_bucket"] == "format_or_protocol" and any(
+            d["code"] == "PROTOCOL_MALFORMED_RESPONSE" and d["message"] == LIMIT_MESSAGE
+            for d in last.get("diagnostics", [])
+        )
+        limits += int(limited)
         if (
             [r["turn"] for r in rows] != list(range(1, len(rows) + 1))
             or len(rows) > turns
@@ -41,6 +47,7 @@ def recount(tasks, directory, cell):
             or (
                 len(rows) < turns
                 and not last["passed"]
+                and not limited
                 and last["failure_bucket"] != "timeout_or_transport"
             )
         ):
@@ -54,6 +61,7 @@ def recount(tasks, directory, cell):
         score["total_tasks"] != len(expected)
         or score["pass_at_1"] != sum(c["pass_at_1"] for c in counts.values())
         or score["pass_at_k"] != buckets["none"]
+        or meta.get("output_limited", 0) != limits
         or score["by_language"] != counts
         or Counter(score["bucket_counts"]) != buckets
     ):
@@ -65,6 +73,7 @@ def recount(tasks, directory, cell):
         cell=cell,
         tasks=len(expected),
         passed=buckets["none"],
+        output_limited=limits,
         transport=buckets["timeout_or_transport"],
         by_language=dict(counts),
     )

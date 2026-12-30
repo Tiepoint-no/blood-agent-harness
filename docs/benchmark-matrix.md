@@ -59,6 +59,15 @@ digest. A completed task is skipped. A request interrupted before an answer was
 saved has no reusable result. A new invocation may send that request again.
 There is no automatic replay. Do not treat an interrupted cell as zero.
 
+By default, an output limit also stops the run. If the experiment counts a
+truncated answer as a failed trial, specify `--record-output-limit` from the
+start. The client must exit with a nonzero status, empty stdout and a single
+stderr line of the form `client: Response truncated at max_tokens`. The
+runner saves that outcome, ends the trial without another repair and counts
+it under both `format_or_protocol` and the separate `output_limited` tally.
+Those counts overlap. A generic client error or timeout still stops the run.
+Never infer truncation from latency alone.
+
 Only a complete cell produces a summary and trajectory file. Keep prompts,
 replies and diagnostics private. Report task denominators by language and keep
 different suites separate. Compare the pack digest and task revision as well as
