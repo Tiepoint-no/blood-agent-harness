@@ -11,7 +11,7 @@
     "solution.blood"
   ],
   "language": "blood",
-  "prompt": "Parse an unsigned base-10 integer, rejecting empty strings, signs, whitespace, and leading zeros (except single `0`).",
+  "prompt": "Parse an unsigned base-10 integer, rejecting empty strings, signs, whitespace, and leading zeros (except single `0`). Return the parsed u64. Use Refused reason \"bad\" for malformed or overflowing input and reason \"noncanon\" when parsing succeeds but the decimal representation differs.",
   "protected_files": [
     "package.blood",
     "solution_tests.blood"

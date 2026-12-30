@@ -11,7 +11,7 @@
     "effects.blood"
   ],
   "language": "blood",
-  "prompt": "Accept only lowercase true/false; fail Refused on typos like `flase` or `1`.",
+  "prompt": "Return the corresponding bool for exactly `true` or `false`, without trimming or changing case. Fail with Refused reason \"invalid_bool\" for any other input.",
   "protected_files": [
     "package.blood",
     "effects_tests.blood"

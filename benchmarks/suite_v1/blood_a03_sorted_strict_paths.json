@@ -11,7 +11,7 @@
     "solver.blood"
   ],
   "language": "blood",
-  "prompt": "Verify every path is strictly greater than the previous path and non-empty.",
+  "prompt": "Return the path count. In input order, fail with Refused reason \"empty\" for an empty path or \"order\" if a path is equal to or less than its predecessor in lexical order.",
   "protected_files": [
     "package.blood",
     "solver_tests.blood"

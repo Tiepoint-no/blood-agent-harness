@@ -11,7 +11,7 @@
     "solver.blood"
   ],
   "language": "blood",
-  "prompt": "Require exact `manifest_v1\\n` header, trailing LF, and zero CR bytes.",
+  "prompt": "Require the exact header `manifest_v1\\n`, a final LF and no CR bytes. Fail with Refused reason \"framing\" on any violation. Return the number of LF-terminated lines after the header, counting empty lines.",
   "protected_files": [
     "package.blood",
     "solver_tests.blood"

@@ -11,7 +11,7 @@
     "solution.blood"
   ],
   "language": "blood",
-  "prompt": "Reject allocation if free_bytes < floor or free_bytes - needed < floor; return remaining bytes.",
+  "prompt": "Reject allocation if free_bytes < floor or free_bytes - needed < floor; return remaining bytes. Equality with the floor is allowed. Fail with Refused reason \"floor\" on rejection, including unsigned underflow.",
   "protected_files": [
     "package.blood",
     "solution_tests.blood"

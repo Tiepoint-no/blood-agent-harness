@@ -11,7 +11,7 @@
     "solution.blood"
   ],
   "language": "blood",
-  "prompt": "Reject any requested capability that is not explicitly listed in `allowed`.",
+  "prompt": "Reject any requested capability that is not explicitly listed in `allowed`. Use exact string equality. Return true on success and fail with Refused reason \"denied\" on rejection.",
   "protected_files": [
     "package.blood",
     "solution_tests.blood"

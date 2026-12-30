@@ -11,7 +11,7 @@
     "state.blood"
   ],
   "language": "blood",
-  "prompt": "Rollback must increment `rev` instead of decrementing history.",
+  "prompt": "Fail with Refused reason \"bad_target\" when target is at least rev. Otherwise return rev + 1, independent of entries. Assume the increment fits u64.",
   "protected_files": [
     "package.blood",
     "state_tests.blood"

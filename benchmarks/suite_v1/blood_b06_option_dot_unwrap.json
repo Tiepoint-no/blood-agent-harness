@@ -11,7 +11,7 @@
     "effects.blood"
   ],
   "language": "blood",
-  "prompt": "Return first non-empty string or fail Refused { reason: \"none\" }.",
+  "prompt": "Return the first nonempty string unchanged, without trimming. Fail with Refused reason \"none\" if no such string exists, including for an empty list.",
   "protected_files": [
     "package.blood",
     "effects_tests.blood"

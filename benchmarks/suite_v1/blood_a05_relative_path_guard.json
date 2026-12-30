@@ -11,7 +11,7 @@
     "solver.blood"
   ],
   "language": "blood",
-  "prompt": "Reject empty paths, leading '/', backslashes, or '..' segments.",
+  "prompt": "Return the original relative path. Fail with Refused reason \"unsafe\" for an empty path, a leading slash or any backslash. Otherwise fail with reason \"segment\" for an empty, dot or double-dot slash-delimited segment.",
   "protected_files": [
     "package.blood",
     "solver_tests.blood"

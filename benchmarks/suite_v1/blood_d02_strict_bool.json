@@ -11,7 +11,7 @@
     "solution.blood"
   ],
   "language": "blood",
-  "prompt": "Accept only lowercase `true` or `false` (trimmed); reject empty strings and typos such as `flase`.",
+  "prompt": "Accept only lowercase `true` or `false` (trimmed); reject empty strings and typos such as `flase`. Return the corresponding bool after trimming. Fail with Refused reason \"invalid\" on rejection.",
   "protected_files": [
     "package.blood",
     "solution_tests.blood"

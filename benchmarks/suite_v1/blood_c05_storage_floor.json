@@ -11,7 +11,7 @@
     "state.blood"
   ],
   "language": "blood",
-  "prompt": "Fail if `free_bytes < floor_bytes` or `free_bytes - needed < floor_bytes`.",
+  "prompt": "Return free_bytes minus needed when the remaining space is at least floor_bytes. Fail with Refused reason \"reserve_floor\" if free space is already below the floor or the allocation would cross it, including unsigned underflow.",
   "protected_files": [
     "package.blood",
     "state_tests.blood"

@@ -11,7 +11,7 @@
     "solution.blood"
   ],
   "language": "blood",
-  "prompt": "Reject duplicate entries ignoring ASCII case; return count on success.",
+  "prompt": "Reject duplicate entries ignoring ASCII case; return count on success. Fail with Refused reason \"dup\" on rejection.",
   "protected_files": [
     "package.blood",
     "solution_tests.blood"

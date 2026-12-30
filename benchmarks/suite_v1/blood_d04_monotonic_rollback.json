@@ -11,7 +11,7 @@
     "solution.blood"
   ],
   "language": "blood",
-  "prompt": "Reject target >= rev; otherwise return rev + 1 so history stays monotonic.",
+  "prompt": "Reject target >= rev; otherwise return rev + 1 so history stays monotonic. Fail with Refused reason \"invalid\" on rejection. Assume the increment fits u64.",
   "protected_files": [
     "package.blood",
     "solution_tests.blood"

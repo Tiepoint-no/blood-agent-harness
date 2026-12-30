@@ -11,7 +11,7 @@
     "effects.blood"
   ],
   "language": "blood",
-  "prompt": "Fail if any requested cap is absent from allowed caps (pure check, caps: []).",
+  "prompt": "Return true if every requested capability occurs in allowed, including an empty request. Otherwise fail with Refused reason \"cap_denied\". Use exact string equality and keep caps empty.",
   "protected_files": [
     "package.blood",
     "effects_tests.blood"

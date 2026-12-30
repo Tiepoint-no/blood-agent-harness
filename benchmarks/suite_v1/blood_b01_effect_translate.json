@@ -11,7 +11,7 @@
     "effects.blood"
   ],
   "language": "blood",
-  "prompt": "Catch parse_u64 errors and translate to Refused without widening package caps.",
+  "prompt": "Return the u64 port parsed by std.num.parse_u64. Translate malformed input or overflow to Refused reason \"bad_port\". Fail with reason \"range\" for a parsed value outside 1 through 65535 inclusive. Keep package capabilities unchanged.",
   "protected_files": [
     "package.blood",
     "effects_tests.blood"

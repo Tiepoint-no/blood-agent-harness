@@ -438,6 +438,16 @@ def parse_diagnostics(
     if not found:
         found.extend(_parse_blood_test_failures(combined, diagnostics_map))
 
+    # Older packs invoke plain check. Its rejected diagnostics have the same
+    # multiline layout as the strings inside a query-v2 JSON envelope.
+    if not found:
+        for block in re.split(r"(?m)(?=^\[[^\]\n]+\] rejected )", combined):
+            if not _QUERY_V2_HEADER_RE.match(block.partition("\n")[0]):
+                continue
+            diag = _parse_query_v2_string(block, workspace, diagnostics_map)
+            if diag is not None:
+                found.append(diag)
+
     if not found and combined.strip():
         meaningful = [
             ln.strip()
@@ -474,6 +484,52 @@ def _read_source_line(workspace: Path | None, rel_file: str, line_no: int) -> st
     if 1 <= line_no <= len(lines):
         return lines[line_no - 1]
     return ""
+
+
+def blood_test_feedback(diagnostics: tuple[Diagnostic, ...], prompt: str) -> str:
+    """Keep raw test output in the trajectory. Repeat only public contract labels."""
+    messages = []
+    for diag in diagnostics:
+        if diag.code != "TEST_FAILED":
+            continue
+        mismatch = re.fullmatch(r'assertion_failed: .* != ("[a-zA-Z0-9_]+")', diag.message)
+        if mismatch and mismatch[1] in prompt:
+            message = (
+                f"Test assertion failed. Check the branch requiring reason {mismatch[1]} "
+                "and its precedence over other failures."
+            )
+        elif diag.message.startswith("assertion_failed"):
+            message = (
+                "Test assertion failed. Check success versus failure, exact return values, "
+                "boundary conditions and reason strings against the task contract."
+            )
+        else:
+            message = "Test execution failed. Check unhandled failures and runtime bounds."
+        if message not in messages:
+            messages.append(message)
+    if not messages:
+        return "Tests failed. Recheck the public task contract and runtime bounds."
+    return "\n".join(messages[:8])
+
+
+def blood_compiler_feedback(
+    diagnostics: tuple[Diagnostic, ...], workspace: Path, editable_files: frozenset[str]
+) -> str:
+    """Only attach source context for the files shown to the model."""
+    editable = {(workspace / name).resolve() for name in editable_files}
+    visible = []
+    for diag in diagnostics:
+        try:
+            if (workspace / diag.file).resolve() in editable:
+                visible.append(diag)
+        except (OSError, RuntimeError, ValueError):
+            continue
+    if not visible:
+        return (
+            "Compilation failed outside the editable source or without a location. "
+            "Check the original namespace, visibility, function signatures and effects."
+        )
+    return compress_diagnostics(tuple(visible), workspace=workspace)
 
 
 def compress_diagnostics(

@@ -11,7 +11,7 @@
     "state.blood"
   ],
   "language": "blood",
-  "prompt": "Accept write only when `incoming_epoch == active_epoch` and `active_epoch > 0`.",
+  "prompt": "Return true only when active_epoch is positive and incoming_epoch equals active_epoch. Otherwise fail with Refused reason \"stale_lease\".",
   "protected_files": [
     "package.blood",
     "state_tests.blood"

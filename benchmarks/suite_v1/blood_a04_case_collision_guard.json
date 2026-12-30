@@ -11,7 +11,7 @@
     "solver.blood"
   ],
   "language": "blood",
-  "prompt": "Reject any two paths that collide after ASCII lowercasing.",
+  "prompt": "Return the path count. Fail with Refused reason \"collision\" if any two paths are equal after ASCII lowercasing.",
   "protected_files": [
     "package.blood",
     "solver_tests.blood"

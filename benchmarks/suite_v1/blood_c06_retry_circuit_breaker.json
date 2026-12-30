@@ -11,7 +11,7 @@
     "state.blood"
   ],
   "language": "blood",
-  "prompt": "Fail with `circuit_open` once `failures >= max_failures` (with `max_failures > 0`).",
+  "prompt": "Fail with Refused reason \"circuit_open\" if max_failures is zero or failures is at least max_failures. Otherwise return failures + 1.",
   "protected_files": [
     "package.blood",
     "state_tests.blood"

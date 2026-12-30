@@ -11,7 +11,7 @@
     "state.blood"
   ],
   "language": "blood",
-  "prompt": "Return true only when all three GPU readings are 0; fail otherwise.",
+  "prompt": "Return true only if all three readings are zero. Otherwise fail with Refused reason \"not_idle\".",
   "protected_files": [
     "package.blood",
     "state_tests.blood"

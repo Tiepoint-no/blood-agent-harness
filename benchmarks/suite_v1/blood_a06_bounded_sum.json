@@ -11,7 +11,7 @@
     "solver.blood"
   ],
   "language": "blood",
-  "prompt": "Sum sizes and fail with `budget` if cumulative size exceeds `limit`.",
+  "prompt": "Return the sum of sizes, including zero for an empty list. Equality with limit is allowed. Fail with Refused reason \"budget\" if the mathematical sum exceeds limit, including sums that would overflow u64.",
   "protected_files": [
     "package.blood",
     "solver_tests.blood"
