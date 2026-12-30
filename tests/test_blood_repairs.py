@@ -224,13 +224,14 @@ def test_numeric_repair_checks_final_transition_without_operands() -> None:
     assert "73" not in msg and "84" not in msg
 
 
-def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path) -> None:
+@pytest.mark.parametrize("variant", ["0.0.27-repair", "0.0.27-repair-v2"])
+def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path, variant: str) -> None:
     root = Path(__file__).resolve().parents[1]
     base = root / "packs" / "blood-0.0.27"
     shipped = load_pack(base)
     assert shipped.pack_sha256 == "941e3fa3e61a058ad2b3ee69aa74864f4601733f69c7d5ef973d15f07b6e33a5"
 
-    source = root / "pack_sources" / "variants" / "0.0.27-repair"
+    source = root / "pack_sources" / "variants" / variant
     cards = compile_skill_tiers(
         blood_version=shipped.blood_version,
         upstream_skill_md=(source / "upstream_skill.md").read_text(encoding="utf-8"),
@@ -254,6 +255,16 @@ def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path) -> No
     assert "Vec<u64>" in code and "let value = xs[i]\n" in code
     assert code.index("limit - total") < code.index("total += value")
     assert "last update" in card and "parse failure" in card
+    original = "9f5bf2e19bcf7a2fec5b8ed79232ea2a6435024b885509dfb1e31e9a2c3c6582"
+    if variant == "0.0.27-repair":
+        assert pack.pack_sha256 == original
+    else:
+        assert pack.pack_sha256 != original
+        assert "let mut" not in code
+        assert "let ready: bool = false" in code
+        assert code.index("ready = true") < code.index("if !ready { fail")
+        upstream = (source / "upstream_skill.md").read_text(encoding="utf-8")
+        assert card.rstrip().endswith(upstream.strip())
 
 
 def test_parse_advice_is_shared_across_public_reasons() -> None:
