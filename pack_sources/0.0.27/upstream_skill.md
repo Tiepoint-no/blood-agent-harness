@@ -1,6 +1,6 @@
 ## Editing Blood
 
-Preserve the namespace, declarations, signature, effects and editable path. Return only complete `blood file=PATH` blocks with a closing fence. Keep code short. Leave tests and package unchanged.
+Keep the namespace, declarations, signature, effects and editable path. Return complete `blood file=PATH` blocks with a closing fence. Keep tests unchanged.
 
 ### Checked syntax
 
@@ -27,32 +27,22 @@ priv fn labels(rows: Vec<str>) -> Vec<str> fails { Fault } {
     out
 }
 
-priv fn latest(samples: Vec<u64>) -> u64 fails { Fault } {
-    let kept: Vec<u64> = []
+priv fn except_last_nonempty(names: Vec<str>) -> Vec<str> fails { Fault } {
+    let kept: Vec<str> = []
     let i: u64 = 0
-    while i < samples.len() {
-        let n = samples[i]
-        if n > 0 { kept.push(n) }
+    while i < names.len() {
+        if names[i].len() > 0 { kept.push(names[i].clone()) }
         i += 1
     }
     kept.pop() catch {
         std.NotFound {} => fail Fault { detail: "empty" }
     }
-}
-
-priv fn spaces(s: str) -> u64 {
-    let count: u64 = 0
-    for i in 0..s.len() {
-        if s.byte(i) == 32 { count += 1 }
-    }
-    count
+    kept
 }
 ```
 
-- Declare EVERY local with plain `let`, including reassigned counters and growing vectors. Use one statement per line. End a function with its value or exit early with `return value`. Use `&&`, `||`, `!`.
-- Lengths, offsets and indices are u64. Use `xs[i]` directly after checking bounds. For tables, append cells in order to a flat vector and read `cells[row * width + col]`. No usize or cast operator.
-- Guard unsigned arithmetic BEFORE evaluating it. Check subtraction order, compare an addend to remaining capacity, and for a nonzero factor compare against capacity divided by that factor before multiplying.
-- For `-> T fails { E }`, yield T directly or `fail E { field: value }`. A declared failure must be possible. Use `?` only for compatible failures. Every Vec pop can raise std.NotFound even after a length check. Catch it and translate to an allowed error. Use typed catch arms and exact public reason strings.
-- A str uses byte offsets. Use `s.byte(i)` for u8 and `s.byte(i).to_u64()` for arithmetic. Slice `s[a..b]` only at UTF-8 boundaries. Use `s.len()`, `s.trim()`, `s.contains(t)`, `s.starts_with(t)`, `s.ends_with(t)`, `s.split(t)` (Vec<str>), `std.text.ascii_lower_str(s)`, `std.text.is_ascii_digit(b)`. Use `"$n"` for decimal and `"${row.name}"` for expressions. Append with `s.push(t)`.
-- Use `let seen: Set<str> = Set.new()` and `seen.insert(x.clone())` (bool). Avoid iterator chains and invented methods.
-- Before sending, check EVERY binding uses plain `let`, every index uses u64 directly and every fallible call is handled. Fix all occurrences in one repair. Omit commentary and unused locals. Return the complete file with its closing fence.
+- Write one statement per line. End with a value or `return value`. Use `&&`, `||`, `!`. Use `fail E { field: value }` with exact public reasons in the specified order. Every declared failure must be possible. Use `?` for compatible failures. Handle `std.NotFound` on every vector pop.
+- Check `i < xs.len()` before `xs[i]`. Indices are u64. Append flat table cells in order and read `cells[row * width + col]`. Check subtraction order, remaining capacity before adding, and capacity divided by a nonzero factor before multiplying.
+- Use `s.byte(i)` for u8 and `.to_u64()` for arithmetic. Slice `s[a..b]` at UTF-8 boundaries. Use `s.trim()`, `s.contains(t)`, `s.starts_with(t)`, `s.ends_with(t)`, `s.split(t)`, `std.text.ascii_lower_str(s)`, `std.text.is_ascii_digit(b)`. Format decimals with `"$n"` and expressions with `"${row.name}"`. Append with `s.push(t)`.
+- Use `let seen: Set<str> = Set.new()` and `seen.insert(x.clone())` (bool).
+- Keep answers short. Check every local uses plain `let`, every binding is read and every escaping string is owned. On repair preserve working code and fix all occurrences. Omit commentary.

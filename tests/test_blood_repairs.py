@@ -1,10 +1,16 @@
 """Whole-file repair guidance stays separate from compiler evidence."""
+
+import json
 from pathlib import Path
 
 import pytest
 
 from blood_agent_harness import load_pack
-from blood_agent_harness.diagnostics import blood_compiler_feedback, blood_test_feedback
+from blood_agent_harness.diagnostics import (
+    blood_compiler_feedback,
+    blood_test_feedback,
+    parse_diagnostics,
+)
 from blood_agent_harness.models import Diagnostic
 from blood_agent_harness.pack import extract_blood_snippets
 
@@ -61,7 +67,6 @@ def test_overflow_feedback_discloses_no_case_details() -> None:
     assert "secret" not in msg
 
 
-
 def test_repair_distinguishes_same_filename_in_multiple_modules(tmp_path: Path) -> None:
     files = ("first/lib.blood", "second/lib.blood")
     for name in files:
@@ -71,3 +76,91 @@ def test_repair_distinguishes_same_filename_in_multiple_modules(tmp_path: Path) 
     msg = blood_compiler_feedback(diagnostics, tmp_path, frozenset(files))
     for name in files:
         assert f"{name} lines 1" in msg
+
+
+def test_compact_027_models_owned_strings_without_obsolete_bindings() -> None:
+    pack = load_pack(Path(__file__).resolve().parents[1] / "packs" / "blood-0.0.27")
+    card = pack.skill_for_tier("compact")
+    code = "\n".join(extract_blood_snippets(card))
+    assert "[i].clone()" in code
+    assert "let mut" not in card
+    assert "unused" in card and "closing fence" in card
+
+
+@pytest.mark.parametrize(
+    ("code", "error", "expected"),
+    [
+        ("view_escapes", "borrowed view", ".clone()"),
+        ("unbound_name", "std.num.u64_to_str (edit.blood)", '"$n"'),
+        ("dot_call", "no method `.slice` on `str`", "s[a..b]"),
+    ],
+)
+def test_editable_repair_explains_blood_idioms(
+    tmp_path: Path, code: str, error: str, expected: str
+) -> None:
+    (tmp_path / "edit.blood").write_text("return value\n")
+    (diag,) = parse_diagnostics("", f"edit.blood:1:1: error[{code}]: {error}")
+    msg = blood_compiler_feedback((diag,), tmp_path, frozenset({"edit.blood"}))
+    assert expected in msg and error in msg
+    assert expected not in blood_compiler_feedback((diag,), tmp_path, frozenset())
+
+
+def test_repair_does_not_replace_a_compiler_hint_or_guess_a_custom_method(tmp_path: Path) -> None:
+    (tmp_path / "edit.blood").write_text("return value\n")
+    diagnostics = parse_diagnostics(
+        json.dumps(
+            [
+                dict(
+                    file="edit.blood", code="view_escapes", message="view", hint="finish borrowing"
+                ),
+                dict(file="edit.blood", code="dot_call", message="no method `.slice` on `Table`"),
+            ]
+        ),
+        "",
+    )
+    msg = blood_compiler_feedback(diagnostics, tmp_path, frozenset({"edit.blood"}))
+    assert "finish borrowing" in msg and ".clone()" not in msg and "s[a..b]" not in msg
+
+
+@pytest.mark.parametrize(
+    ("failure", "advice"),
+    [
+        ("bounds_check", "index"),
+        ("assertion_failed: 312 != 409", "state"),
+        ("assertion_failed", "boundary"),
+    ],
+)
+def test_vm_repairs_preserve_working_syntax_and_hide_operands(failure: str, advice: str) -> None:
+    diag = Diagnostic("hidden.blood", 1, 1, "error", "TEST_FAILED", failure)
+    msg = blood_test_feedback((diag, diag), "Process data.")
+    assert msg.count("plain `let`") == 1
+    assert advice in msg and "hidden" not in msg
+    assert "312" not in msg and "409" not in msg
+
+
+def test_ownership_error_overrides_variant_guess_but_respects_pack_code() -> None:
+    raw = json.dumps(
+        {
+            "diagnostics": [
+                "[access] rejected view_escapes: borrowed view at edit.blood:1:9 (expr 5)\n"
+                "  1 | first = .Some(item)\n"
+                "  hint: return `-> view T from { items }` or keep an owned copy"
+            ]
+        }
+    )
+    (diag,) = parse_diagnostics("", raw)
+    assert all(method in diag.hint for method in (".clone()", ".to_vec()", ".to_owned()"))
+    assert "leading dot" not in diag.hint and "-> view" not in diag.hint
+    rules = (
+        {"pattern": "Some", "code": "enum", "hint": "use a dot"},
+        {"pattern": "never", "code": "view_escapes", "hint": "own this value"},
+    )
+    (custom,) = parse_diagnostics("", raw, diagnostics_map=rules)
+    assert custom.hint == "own this value"
+
+
+def test_binding_error_is_not_an_effect_due_to_filename() -> None:
+    raw = "[load] rejected old_syntax: `let mut` was removed (effects.blood) at effects.blood:2:5"
+    rules = ({"pattern": "effect", "code": "needs", "hint": "add effects"},)
+    (diag,) = parse_diagnostics("", raw, diagnostics_map=rules)
+    assert "plain `let`" in diag.hint
