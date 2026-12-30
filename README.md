@@ -30,10 +30,38 @@ Blood already has a strong community toolchain. `blood-agent-harness` credits an
 - **Layer 2 — Immutable Toolchain Packs (`packs/blood-0.0.25/`, `packs/blood-0.0.26/`):**
   - Deep-frozen, SHA-256-locked packs with probed CLI flags, 3-flavor compiled prompt cards (`micro <= 400t`, `compact <= 1200t`, `full <= 3000t`), auto-extracted `stdlib_index.json`, and `diagnostics_map.json`.
   - Self-testing prompt rule: `blood-harness pack-build --verify-snippets` fails closed if any Blood code snippet in a skill card stops compiling on a newer compiler.
-- **Layer 3 — Upgrade Dry-Runner & 30-Task Cross-Language Benchmark (`benchmarks/suite_v1/`):**
+- **Layer 3 — Upgrade Dry-Runner & Benchmarks:**
   - `blood-harness pack-upgrade` diffs CLI flags, stdlib symbols, snippet checks, and canary `blood rewrite` + `blood check` results between versions.
   - `blood-harness check-tasks` enforces the pre-flight integrity gate before any model sees a task: **untouched baseline must fail**, **reference must stay within `editable_files`**, and **reference must pass**.
-  - Includes **30 Blood tasks** across Categories A–D plus **12 matched Rust and Python companions** for apples-to-apples cross-language LLM shootouts.
+  - `benchmarks/suite_v1/` contains the original **30 Blood tasks** in categories A–D and **12 matched Rust and Python companions**.
+  - `benchmarks/hard_v1/` adds **12 Blood-only tasks** in categories E–G. The combined Blood benchmark has **42 tasks**.
+
+### Harder coding tasks
+
+The extension tests interactions between rules. For example, an outer rollback
+must undo an inner commit, and a length-prefixed payload can contain a delimiter.
+Each task has a single editable file, a protected manifest with no capabilities,
+and a protected VM test containing at least eight assertions.
+
+| Category | Tasks |
+|---|---|
+| E · Event streams | Interval union, sliding peak, nested savepoints, saturating token bucket |
+| F · Text parsing | Quoted fields, byte-counted frames, expression nesting, bounded postfix arithmetic |
+| G · Algorithms | Weighted scheduling, minimum toll, edit distance, successor cycles |
+
+Regenerate the extension with `python scripts/build_hard_v1.py`. Use
+`--tasks-dir benchmarks/hard_v1 --language blood` to measure it separately.
+To check the combined suite with the matching 0.0.26 compiler on PATH, run
+
+```bash
+suite=$(mktemp -d)
+cp benchmarks/suite_v1/blood_*.json benchmarks/hard_v1/blood_*.json "$suite/"
+blood-harness check-tasks --pack packs/blood-0.0.26 --tasks-dir "$suite" --language blood
+```
+
+Keep the task IDs and protected cases identical across each paired comparison.
+Report the hard subset separately alongside the combined score. A 42-task
+score and a historical 30-task score have different denominators.
 
 ### Comparing Blood runs
 

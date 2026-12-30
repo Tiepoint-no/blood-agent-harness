@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "cases.blood": "namespace task_f04_postfix\n\ntest \"checks_f04_postfix\" {\n    assert (try solve([\"0\"], 0)) is .Ok(0)\n    assert (try solve([\"8\",\"3\",\"2\",\"+\",\"-\"], 8)) is .Ok(3)\n    assert (try solve([\"5\",\"3\",\"-\",\"4\",\"+\"], 6)) is .Ok(6)\n    assert (try solve([\"2\",\"3\",\"+\",\"5\",\"-\"], 5)) is .Ok(0)\n    assert (try solve([], 9)) is .Err(Refused { reason: \"arity\" })\n    assert (try solve([\"1\",\"2\"], 3)) is .Err(Refused { reason: \"arity\" })\n    assert (try solve([\"1\",\"-\",\"x\"], 4)) is .Err(Refused { reason: \"stack\" })\n    assert (try solve([\"1\",\"2\",\"-\"], 4)) is .Err(Refused { reason: \"negative\" })\n    assert (try solve([\"9\",\"x\"], 8)) is .Err(Refused { reason: \"limit\" })\n    assert (try solve([\"5\",\"4\",\"+\"], 8)) is .Err(Refused { reason: \"limit\" })\n    assert (try solve([\"7\",\"x\"], 8)) is .Err(Refused { reason: \"number\" })\n    assert (try solve([\"18446744073709551616\"], 1)) is .Err(Refused { reason: \"number\" })\n    assert (try solve([\"18446744073709551615\",\"1\",\"+\"], 18446744073709551615)) is .Err(Refused { reason: \"limit\" })\n}\n",
+    "package.blood": "Package {\n    name: \"task_f04_postfix\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solution.blood": "namespace task_f04_postfix\n\npriv struct Refused { reason: str }\n\npriv fn solve(tokens: Vec<str>, cap: u64) -> u64 fails { Refused } {\n    tokens.len()\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "F_text_parsing",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "Evaluate a postfix expression left to right. Tokens are +, -, or decimal u64 literals as accepted by std.num.parse_u64. Each operator replaces the last two values with left op right. Refuse with \"stack\" if fewer than two are available, \"negative\" on subtraction below zero, \"number\" on parse failure including overflow and \"limit\" if a literal or sum exceeds cap (even beyond u64). Fail immediately. At end require exactly one value (\"arity\") and return it. Use Refused for errors.",
+  "protected_files": [
+    "package.blood",
+    "cases.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace task_f04_postfix\n\npriv struct Refused { reason: str }\n\npriv fn solve(tokens: Vec<str>, cap: u64) -> u64 fails { Refused } {\n    let values: Vec<u64> = []\n    let links: Vec<u64> = []\n    let top: u64 = 0\n    for token in tokens {\n        let n: u64 = 0\n        if token == \"+\" || token == \"-\" {\n            if top == 0 { fail Refused { reason: \"stack\" } }\n            let b = values[top-1]\n            top = links[top-1]\n            if top == 0 { fail Refused { reason: \"stack\" } }\n            let a = values[top-1]\n            top = links[top-1]\n            if token == \"+\" {\n                if b > cap - a { fail Refused { reason: \"limit\" } }\n                n = a + b\n            } else {\n                if a < b { fail Refused { reason: \"negative\" } }\n                n = a - b\n            }\n        } else {\n            n = std.num.parse_u64(token) catch {\n                std.Malformed { .. } | std.Overflow {} => fail Refused { reason: \"number\" }\n            }\n            if n > cap { fail Refused { reason: \"limit\" } }\n        }\n        values.push(n)\n        links.push(top)\n        top = values.len()\n    }\n    if top == 0 || links[top-1] != 0 { fail Refused { reason: \"arity\" } }\n    values[top-1]\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_f04_postfix",
+  "title": "Bounded postfix arithmetic"
+}

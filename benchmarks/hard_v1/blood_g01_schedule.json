@@ -1,0 +1,26 @@
+{
+  "allowed_caps": [],
+  "baseline_files": {
+    "cases.blood": "namespace task_g01_schedule\n\ntest \"checks_g01_schedule\" {\n    assert (try solve([], [], [])) is .Ok(0)\n    assert (try solve([0, 0, 3], [3, 5, 6], [4, 7, 4])) is .Ok(8)\n    assert (try solve([0, 2, 0, 4], [2, 4, 4, 7], [3, 4, 8, 1])) is .Ok(9)\n    assert (try solve([0, 0, 1], [1, 2, 3], [1, 20, 1])) is .Ok(20)\n    assert (try solve([1, 0, 2, 3, 4], [2, 3, 4, 5, 6], [5, 8, 5, 8, 5])) is .Ok(16)\n    assert (try solve([3], [3], [])) is .Err(Refused { reason: \"shape\" })\n    assert (try solve([0, 2], [4, 2], [1, 1])) is .Err(Refused { reason: \"range\" })\n    assert (try solve([0, 1], [4, 3], [1, 1])) is .Err(Refused { reason: \"order\" })\n    assert (try solve([3], [2], [1])) is .Err(Refused { reason: \"range\" })\n}\n",
+    "package.blood": "Package {\n    name: \"task_g01_schedule\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.26\"\n    caps: []\n}\n",
+    "solution.blood": "namespace task_g01_schedule\n\npriv struct Refused { reason: str }\n\npriv fn solve(starts: Vec<u64>, ends: Vec<u64>, rewards: Vec<u64>) -> u64 fails { Refused } {\n    rewards.len()\n}\n"
+  },
+  "blood_version": "0.0.26",
+  "category": "G_algorithms",
+  "editable_files": [
+    "solution.blood"
+  ],
+  "language": "blood",
+  "prompt": "Return the largest total reward attainable by selecting nonoverlapping half-open jobs [start,end). Touching is allowed. Selecting none gives zero. Assume total reward fits u64. First refuse unequal lengths with \"shape\". Then scan in input order. For each job refuse start >= end with \"range\" before checking for a decrease in end time (\"order\"). Equal ends are valid. Use Refused for errors. Inputs have at most 50 jobs.",
+  "protected_files": [
+    "package.blood",
+    "cases.blood"
+  ],
+  "reference_files": {
+    "solution.blood": "namespace task_g01_schedule\n\npriv struct Refused { reason: str }\n\npriv fn solve(starts: Vec<u64>, ends: Vec<u64>, rewards: Vec<u64>) -> u64 fails { Refused } {\n    if starts.len() != ends.len() || ends.len() != rewards.len() {\n        fail Refused { reason: \"shape\" }\n    }\n    let best: Vec<u64> = [0]\n    for i in 0..ends.len() {\n        if starts[i] >= ends[i] { fail Refused { reason: \"range\" } }\n        if i > 0 && ends[i] < ends[i-1] { fail Refused { reason: \"order\" } }\n        let prior: u64 = 0\n        for j in 0..i {\n            if ends[j] <= starts[i] { prior = best[j+1] }\n        }\n        let gain = prior + rewards[i]\n        if gain > best[i] { best.push(gain) } else { best.push(best[i]) }\n    }\n    best[ends.len()]\n}\n"
+  },
+  "requires_native": false,
+  "requires_verify": false,
+  "task_id": "blood_g01_schedule",
+  "title": "Weighted interval scheduling"
+}
