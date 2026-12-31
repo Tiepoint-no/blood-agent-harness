@@ -224,9 +224,7 @@ def test_numeric_repair_checks_final_transition_without_operands() -> None:
     assert "73" not in msg and "84" not in msg
 
 
-@pytest.mark.parametrize(
-    "variant", ["0.0.27-repair", "0.0.27-repair-v2", "0.0.27-repair-v3"]
-)
+@pytest.mark.parametrize("variant", ["0.0.27-repair", "0.0.27-repair-v2", "0.0.27-repair-v3"])
 def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path, variant: str) -> None:
     root = Path(__file__).resolve().parents[1]
     base = root / "packs" / "blood-0.0.27"
