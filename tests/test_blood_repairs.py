@@ -10,6 +10,7 @@ from blood_agent_harness import load_pack
 from blood_agent_harness.diagnostics import (
     blood_compiler_feedback,
     blood_test_feedback,
+    load_diagnostics_map,
     parse_diagnostics,
 )
 from blood_agent_harness.models import Diagnostic
@@ -224,7 +225,9 @@ def test_numeric_repair_checks_final_transition_without_operands() -> None:
     assert "73" not in msg and "84" not in msg
 
 
-@pytest.mark.parametrize("variant", ["0.0.27-repair", "0.0.27-repair-v2", "0.0.27-repair-v3"])
+@pytest.mark.parametrize(
+    "variant", ["0.0.27-repair", "0.0.27-repair-v2", "0.0.27-repair-v3", "0.0.27-repair-v4"]
+)
 def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path, variant: str) -> None:
     root = Path(__file__).resolve().parents[1]
     base = root / "packs" / "blood-0.0.27"
@@ -241,7 +244,8 @@ def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path, varia
     # Reconstruct the verified variant offline using the original compiler metadata.
     shutil.copyfile(source / "verified-manifest.json", tmp_path / "manifest.json")
     for name in ("stdlib_index.json", "diagnostics_map.json"):
-        shutil.copyfile(base / name, tmp_path / name)
+        origin = source if name == "diagnostics_map.json" and variant.endswith("-v4") else base
+        shutil.copyfile(origin / name, tmp_path / name)
     (tmp_path / "skills").mkdir()
     for tier, text in cards.items():
         (tmp_path / "skills" / f"{tier}.md").write_text(text, encoding="utf-8")
@@ -274,6 +278,16 @@ def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path, varia
             assert 's.byte(i) == ":".byte(0)' in code
             assert "let mut" not in card
             assert "file=PATH" in card
+    v3 = "64237719ba0a46a862cb5c4630b19bdff4a98a434f193e61587fb9d13abd6861"
+    if variant.endswith("-v3"):
+        assert pack.pack_sha256 == v3
+    if variant.endswith("-v4"):
+        assert pack.pack_sha256 != v3
+        assert pack.skill_token_estimates["compact"] < 907  # Verified v3 compact size.
+        assert "std.Malformed { .. } => 1" in code and "std.Overflow {} => fail" in code
+        assert 'tag == "log"' in code and 'tag.starts_with("log.")' in code
+        assert "?? catch" not in code
+        assert all(term not in card for term in ("localhost", "127.0.0.1", "parse_or_default"))
 
 
 def test_parse_advice_is_shared_across_public_reasons() -> None:
@@ -285,3 +299,24 @@ def test_parse_advice_is_shared_across_public_reasons() -> None:
     msg = blood_test_feedback(failures, "Use std.num.parse_u64 with " + ", ".join(reasons))
     assert all(r in msg for r in reasons)
     assert msg.count("std.Overflow") == 1
+
+
+def test_v4_distinguishes_parse_arms_from_ambient_effects(tmp_path: Path) -> None:
+    source = Path(__file__).resolve().parents[1] / "pack_sources/variants/0.0.27-repair-v4"
+    rules = load_diagnostics_map(source / "diagnostics_map.json")
+
+    def diagnose(code: str, message: str, line: str) -> str:
+        (tmp_path / "effects.blood").write_text(line)
+        raw = f"[check] rejected {code}: {message} (effects.blood) at effects.blood:1:5"
+        return parse_diagnostics("", raw, diagnostics_map=rules, workspace=tmp_path)[0].hint
+
+    syntax = "expected comma, newline or }"
+    for line in ("std.Malformed { .. } => 1", "std.Overflow {} => fail Fault {}"):
+        hint = diagnose("syntax_error", syntax, line)
+        assert "catch" in hint and "??" in hint and "needs" not in hint
+    missing = "this `catch` does not cover every case of `std.Malformed`"
+    assert "catch" in diagnose("non_exhaustive_match", missing, "read() catch {")
+    assert not diagnose("syntax_error", syntax, "let x = {")
+    assert "needs" in diagnose("missing_capability", "missing capability", "read()")
+    assert "needs" in diagnose("missing_effect", "undeclared service", "read()")
+    assert "catch" not in diagnose("syntax_error", "missing )", "throw std.Malformed { .. }")
