@@ -224,7 +224,9 @@ def test_numeric_repair_checks_final_transition_without_operands() -> None:
     assert "73" not in msg and "84" not in msg
 
 
-@pytest.mark.parametrize("variant", ["0.0.27-repair", "0.0.27-repair-v2"])
+@pytest.mark.parametrize(
+    "variant", ["0.0.27-repair", "0.0.27-repair-v2", "0.0.27-repair-v3"]
+)
 def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path, variant: str) -> None:
     root = Path(__file__).resolve().parents[1]
     base = root / "packs" / "blood-0.0.27"
@@ -265,6 +267,15 @@ def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path, varia
         assert code.index("ready = true") < code.index("if !ready { fail")
         upstream = (source / "upstream_skill.md").read_text(encoding="utf-8")
         assert card.rstrip().endswith(upstream.strip())
+        v2 = "778ede52052af93936d7cfcafdbab9bd13041e6201631b8b87ac43dff0e46c96"
+        if variant == "0.0.27-repair-v2":
+            assert pack.pack_sha256 == v2
+        else:
+            assert pack.pack_sha256 != v2
+            assert " is .Some(" in code and ".is " not in code
+            assert 's.byte(i) == ":".byte(0)' in code
+            assert "let mut" not in card
+            assert "file=PATH" in card
 
 
 def test_parse_advice_is_shared_across_public_reasons() -> None:
