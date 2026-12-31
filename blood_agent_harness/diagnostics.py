@@ -591,7 +591,7 @@ _REPAIR_PATTERNS = (
     ),
     (
         re.compile(r"\?\?\s*catch\b"),
-        "Do not combine `??` with `catch`. Handle `fails` calls directly in `catch { ... }`; "
+        "Do not combine `??` with `catch`. Handle fallible calls directly in `catch { ... }`; "
         "`??` is only for `Option<T>`.",
     ),
 )

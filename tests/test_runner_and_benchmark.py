@@ -724,18 +724,20 @@ def test_repair_loop_flags_consecutive_and_ping_pong_repeats(tmp_path: Path) -> 
     )
     # Turn 1: bad_a (new), Turn 2: bad_b (new), Turn 3: bad_a (ping-pong to turn 1),
     # Turn 4: bad_a (consecutive repeat of turn 1), Turn 5: bad_b (repeats turn 2)
-    client = _ScriptedModelClient([bad_a, bad_b, bad_a, bad_a, bad_b])
-    outcome = RepairLoop(pack=pack, verifier=verifier, client=client, max_turns=5).run_task(
+    client = _ScriptedModelClient([bad_a, bad_b, bad_a, bad_a, bad_b, bad_a])
+    outcome = RepairLoop(pack=pack, verifier=verifier, client=client, max_turns=6).run_task(
         task, tmp_path / "work_repeats"
     )
     assert outcome.passed is False
-    assert outcome.turns_used == 5
+    assert outcome.turns_used == 6
     assert "Repeat detected" not in client.seen_messages[1][-1]["content"]
     assert "Repeat detected" not in client.seen_messages[2][-1]["content"]
     t4_prompt = client.seen_messages[3][-1]["content"]
     assert "Repeat detected: your submission matches rejected turn 1 verbatim." in t4_prompt
     t5_prompt = client.seen_messages[4][-1]["content"]
     assert "Repeat detected: your submission matches rejected turn 1 verbatim." in t5_prompt
+    t6_prompt = client.seen_messages[5][-1]["content"]
+    assert "Repeat detected: your submission matches rejected turn 2 verbatim." in t6_prompt
     for rel in task.protected_files:
         assert task.baseline_files[rel] not in t4_prompt
 
@@ -798,3 +800,17 @@ def test_repair_loop_skips_repeat_tracking_on_non_timeout_infra_failure(tmp_path
     )
     # Turn 2 retries the exact code after a Turn 1 infra failure -> must NOT flag repeat
     assert "Repeat detected" not in client.seen_messages[2][-1]["content"]
+
+    # Contrast: timeout (exit 124) IS tracked as a rejected submission so loops still break
+    def _always_timeout(cmd, cwd, env, timeout_s):
+        return (124, "", "command timed out")
+
+    to_verifier = BloodVerificationRunner(pack, runner=_always_timeout)
+    to_client = _ScriptedModelClient([same, same, same])
+    RepairLoop(pack=pack, verifier=to_verifier, client=to_client, max_turns=3).run_task(
+        task, tmp_path / "work_timeout"
+    )
+    assert (
+        "Repeat detected: your submission matches rejected turn 1 verbatim."
+        in to_client.seen_messages[2][-1]["content"]
+    )
