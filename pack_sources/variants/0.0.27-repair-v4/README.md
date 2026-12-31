@@ -2,7 +2,7 @@
 
 This opt-in pack shows how one exhaustive `catch` can recover from one parse failure and translate another. It also demonstrates matching a complete token or a prefix that includes a delimiter. A bare prefix can accidentally accept a longer token. For well-formed inputs the card encourages the shortest direct check of the requested conditions.
 
-The variant uses its own diagnostics map. It recognizes syntax errors on typed parse arms and incomplete catches. A filename such as `effects.blood` no longer triggers generic ambient effect advice on its own. The shared harness, shipped packs and [v3](../0.0.27-repair-v3/) are unchanged.
+The variant uses its own diagnostics map. It recognizes syntax errors on typed parse arms, incomplete catches and catches made unreachable by a parse fallback. A filename such as `effects.blood` no longer triggers generic ambient effect advice on its own. The shared harness, shipped packs and [v3](../0.0.27-repair-v3/) are unchanged.
 
 Run from the repository root with the pinned Blood 0.0.27 compiler on your PATH. Choose a fresh output directory.
 

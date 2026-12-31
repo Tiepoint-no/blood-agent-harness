@@ -20,7 +20,7 @@
     "version_line": "blood 0.0.27 (#fcb6d629, store vintage #b6a0044a)"
   },
   "compiler_sha256": "46658db85fb6f459f9c483be2286b0ebd7692dee026e1f2144df73248adda9cc",
-  "pack_sha256": "083fe011e79f1483904e1a05498fb73cb5421197a50bca2fd71b54c193c72371",
+  "pack_sha256": "e65b69778049fd8a5c1052a8ee72aff0262efbaafaaa3bc490997d4acaba9fef",
   "schema": "blood_toolchain_pack_v1",
   "skill_sha256": {
     "compact": "8a2972b4725fdc8a660686c0105b0cb1839f41c00b1c0df9a3693417ae0599da",

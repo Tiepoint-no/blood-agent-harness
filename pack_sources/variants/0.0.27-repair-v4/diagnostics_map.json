@@ -5,6 +5,11 @@
     "hint": "For distinct parse outcomes, use one exhaustive `catch` directly on the call. Remove adjacent `??`. Handle `std.Malformed { .. }` and `std.Overflow {}` separately with a value or a declared failure."
   },
   {
+    "code": "BLOOD_PARSE_ALREADY_HANDLED",
+    "pattern": "^unreachable_catch_arm\\b.*\\bstd\\.num\\.parse_u64\\(.*\\)\\s*\\?\\?[^\\n]*\\bcatch\\s*\\{",
+    "hint": "The `??` fallback already handled the parse failures. For different outcomes, remove that fallback and put one exhaustive `catch` directly on the call. Give each arm its own result."
+  },
+  {
     "code": "BLOOD_SYNTAX_MUT",
     "hint": "Blood passes mutable arguments as call-site `mut name`, not `&mut name`.",
     "pattern": "&mut\\b"

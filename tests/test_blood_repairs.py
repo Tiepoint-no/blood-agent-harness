@@ -316,6 +316,11 @@ def test_v4_distinguishes_parse_arms_from_ambient_effects(tmp_path: Path) -> Non
         assert "catch" in hint and "??" in hint and "needs" not in hint
     missing = "this `catch` does not cover every case of `std.Malformed`"
     assert "catch" in diagnose("non_exhaustive_match", missing, "read() catch {")
+    unreachable = "no failure reaches this `catch` (for a `.None`, write `?? ..` instead)"
+    line = "std.num.parse_u64(text) ?? default_value catch {"
+    hint = diagnose("unreachable_catch_arm", unreachable, line)
+    assert "catch" in hint and "??" in hint and "leading dot" not in hint
+    assert "std.Malformed" not in diagnose("unreachable_catch_arm", unreachable, "item catch {")
     assert not diagnose("syntax_error", syntax, "let x = {")
     assert "needs" in diagnose("missing_capability", "missing capability", "read()")
     assert "needs" in diagnose("missing_effect", "undeclared service", "read()")
