@@ -46,6 +46,10 @@ _FILE_BLOCK_RE = re.compile(
 )
 
 
+class EmptyOutputLimitError(ValueError):
+    """Raised when a model exhausts its output token cap before emitting content."""
+
+
 class ModelClient(Protocol):
     """Minimal chat-completion interface consumed by RepairLoop."""
 
@@ -105,10 +109,17 @@ class OpenAICompatibleClient:
         choices = body.get("choices") or []
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             raise ValueError("model response missing choices[0]")
-        msg = choices[0].get("message") or {}
+        msg = choices[0].get("message")
         if not isinstance(msg, dict):
             raise ValueError("model response choices[0].message must be a JSON object")
         content = msg.get("content")
+        finish_reason = choices[0].get("finish_reason")
+        if finish_reason == "length" and (
+            content is None or (isinstance(content, str) and not content.strip())
+        ):
+            raise EmptyOutputLimitError(
+                "model exhausted output token limit before emitting content (finish_reason=length)"
+            )
         if not isinstance(content, str):
             raise ValueError("model response choices[0].message.content must be a string")
         return content
@@ -591,6 +602,70 @@ class RepairLoop:
         skill_text = self.pack.skill_for_tier(self.skill_tier)
         return f"{skill_text.strip()}\n\n{format_block}"
 
+    def _record_empty_limit_turn(
+        self,
+        *,
+        task: BenchmarkTask,
+        lang: str,
+        turn: int,
+        failed_stage: str,
+        message: str,
+        latency_ms: float,
+        attempts: list[AttemptResult],
+        trajectories: list[TrajectoryRecord],
+        messages: list[dict[str, str]],
+    ) -> None:
+        diag = Diagnostic(
+            file="<response>",
+            line=0,
+            column=0,
+            severity="error",
+            code="FORMAT_EMPTY_AT_LIMIT",
+            message=message,
+            hint=f"Keep reasoning brief and emit fenced ```{lang} file=<path> blocks.",
+        )
+        attempts.append(
+            AttemptResult(
+                task_id=task.task_id,
+                category=task.category,
+                language=task.language,
+                model=self.client.model_name,
+                blood_version=self.pack.blood_version,
+                pack_sha256=self.pack.pack_sha256,
+                turn=turn,
+                passed=False,
+                failure_bucket="format_or_protocol",
+                failed_stage=failed_stage,
+                latency_ms=latency_ms,
+                diagnostics_count=1,
+            )
+        )
+        trajectories.append(
+            TrajectoryRecord(
+                task_id=task.task_id,
+                blood_version=self.pack.blood_version,
+                pack_sha256=self.pack.pack_sha256,
+                model=self.client.model_name,
+                turn=turn,
+                candidate_files={},
+                failure_bucket="format_or_protocol",
+                diagnostics=(diag,),
+                passed=False,
+                latency_ms=latency_ms,
+            )
+        )
+        messages.append({"role": "assistant", "content": "(no output emitted)"})
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "Your previous reply returned no `file=<path>` blocks (it may have hit "
+                    "the output token limit). Keep reasoning brief and return only the "
+                    f"complete updated editable files using ```{lang} file=<path> blocks."
+                ),
+            }
+        )
+
     def _materialize_workspace(self, workspace: Path, files: Mapping[str, str]) -> None:
         root = workspace.resolve()
         for rel, content in files.items():
@@ -637,6 +712,20 @@ class RepairLoop:
             t0 = time.perf_counter()
             try:
                 reply = self.client.complete(messages)
+            except EmptyOutputLimitError as exc:
+                msg_text = str(exc) or "Model exhausted output token limit before emitting code."
+                self._record_empty_limit_turn(
+                    task=task,
+                    lang=lang,
+                    turn=turn,
+                    failed_stage="model_call",
+                    message=msg_text,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    attempts=attempts,
+                    trajectories=trajectories,
+                    messages=messages,
+                )
+                continue
             except (TimeoutError, ValueError) as exc:
                 latency_ms = (time.perf_counter() - t0) * 1000.0
                 is_transport = isinstance(exc, TimeoutError)
@@ -682,6 +771,20 @@ class RepairLoop:
                 )
                 break
 
+            if not reply.strip():
+                self._record_empty_limit_turn(
+                    task=task,
+                    lang=lang,
+                    turn=turn,
+                    failed_stage="parse_edits",
+                    message="Model returned an empty response before emitting code.",
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    attempts=attempts,
+                    trajectories=trajectories,
+                    messages=messages,
+                )
+                continue
+
             edits = parse_file_edits(reply)
             if not edits:
                 latency_ms = (time.perf_counter() - t0) * 1000.0
@@ -692,7 +795,7 @@ class RepairLoop:
                     severity="error",
                     code="FORMAT_NO_FILE_BLOCKS",
                     message="Model response contained no `file=<path>` code blocks.",
-                    hint="Emit fenced ```blood file=<path> blocks for the editable files.",
+                    hint=f"Emit fenced ```{lang} file=<path> blocks for the editable files.",
                 )
                 attempt = AttemptResult(
                     task_id=task.task_id,
@@ -729,7 +832,7 @@ class RepairLoop:
                         "role": "user",
                         "content": (
                             "No `file=<path>` blocks were found. Return complete updated "
-                            "files using ```blood file=<path> blocks."
+                            f"files using ```{lang} file=<path> blocks."
                         ),
                     }
                 )

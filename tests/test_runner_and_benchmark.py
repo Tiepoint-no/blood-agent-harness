@@ -510,3 +510,193 @@ def test_repair_does_not_quote_protected_compiler_context(tmp_path: Path) -> Non
     feedback = client.seen_messages[1][-1]["content"]
     assert "private_assertion" not in feedback
     assert "namespace" in feedback and "signature" in feedback
+
+
+def test_openai_client_classifies_empty_output_limit_vs_malformed(monkeypatch) -> None:
+    import io
+    import urllib.request
+
+    from blood_agent_harness import EmptyOutputLimitError, OpenAICompatibleClient
+
+    class _FakeResp:
+        def __init__(self, payload: dict) -> None:
+            self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+        def read(self) -> bytes:
+            return self._buf.read()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    client = OpenAICompatibleClient(base_url="http://127.0.0.1:9999/v1", model_name="demo")
+
+    for empty_content in ("", "   \n", None):
+        payload = {
+            "choices": [
+                {
+                    "finish_reason": "length",
+                    "message": {"role": "assistant", "content": empty_content},
+                }
+            ]
+        }
+        monkeypatch.setattr(
+            urllib.request,
+            "urlopen",
+            lambda req, timeout=120.0, p=payload: _FakeResp(p),
+        )
+        try:
+            client.complete([{"role": "user", "content": "hi"}])
+            raise AssertionError("expected EmptyOutputLimitError")
+        except EmptyOutputLimitError as exc:
+            assert "length" in str(exc)
+
+    # stop+None, missing/null message, or non-string content must stay plain ValueError
+    for bad_payload in (
+        {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": None}}]},
+        {"choices": [{"finish_reason": "length", "message": None}]},
+        {"choices": [{"finish_reason": "length"}]},
+        {
+            "choices": [
+                {"finish_reason": "length", "message": {"role": "assistant", "content": 123}}
+            ]
+        },
+    ):
+        monkeypatch.setattr(
+            urllib.request,
+            "urlopen",
+            lambda req, timeout=120.0, p=bad_payload: _FakeResp(p),
+        )
+        try:
+            client.complete([{"role": "user", "content": "hi"}])
+            raise AssertionError("expected ValueError")
+        except ValueError as exc:
+            assert not isinstance(exc, EmptyOutputLimitError)
+
+    # finish_reason="stop" with whitespace-only string returns raw text (handled by RepairLoop)
+    stop_blank = {
+        "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "   "}}]
+    }
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda req, timeout=120.0: _FakeResp(stop_blank)
+    )
+    assert client.complete([{"role": "user", "content": "hi"}]) == "   "
+
+    # Non-empty truncated content still returns text so RepairLoop can inspect / retry
+    partial = {
+        "choices": [
+            {"finish_reason": "length", "message": {"role": "assistant", "content": "partial code"}}
+        ]
+    }
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=120.0: _FakeResp(partial))
+    assert client.complete([{"role": "user", "content": "hi"}]) == "partial code"
+
+
+def test_repair_loop_recovers_from_empty_output_limit_and_blank_reply(tmp_path: Path) -> None:
+    from blood_agent_harness import EmptyOutputLimitError
+
+    pack = _make_pack(tmp_path)
+    seed_dir = Path(__file__).resolve().parents[1] / "benchmarks" / "seed"
+    task = [t for t in load_tasks(seed_dir) if t.task_id == "blood_a01_canonical_table"][0]
+    verifier = BloodVerificationRunner(pack, runner=_fake_blood_verifier_runner)
+    passing = f"```blood file=parser.blood\n{task.reference_files['parser.blood']}\n```\n"
+
+    class _FlakyLimitClient:
+        def __init__(self, actions: list[object]) -> None:
+            self.model_name = "fake-reasoning-model"
+            self._actions = list(actions)
+            self.seen_messages: list[list[dict[str, str]]] = []
+
+        def complete(self, messages: list[dict[str, str]]) -> str:
+            self.seen_messages.append([dict(m) for m in messages])
+            action = self._actions.pop(0)
+            if isinstance(action, Exception):
+                raise action
+            return str(action)
+
+    # Case 1: Turn 1 raises EmptyOutputLimitError, Turn 2 recovers and passes
+    c1 = _FlakyLimitClient([EmptyOutputLimitError("hit 4096 max_tokens"), passing])
+    out1 = RepairLoop(pack=pack, verifier=verifier, client=c1, max_turns=4).run_task(
+        task, tmp_path / "work1"
+    )
+    assert out1.passed is True
+    assert out1.turns_used == 2
+    assert [a.failure_bucket for a in out1.attempts] == ["format_or_protocol", "none"]
+    assert out1.attempts[0].failed_stage == "model_call"
+    assert out1.trajectories[0].diagnostics[0].code == "FORMAT_EMPTY_AT_LIMIT"
+    assert len({m[0]["content"] for m in c1.seen_messages}) == 1
+    assert c1.seen_messages[1][2]["role"] == "assistant"
+    assert c1.seen_messages[1][2]["content"].strip()
+    assert "token limit" in c1.seen_messages[1][3]["content"]
+    assert "```blood file=<path>" in c1.seen_messages[1][3]["content"]
+
+    # Case 2: Turn 1 returns whitespace-only string, Turn 2 recovers without empty assistant message
+    c2 = _FlakyLimitClient(["   \n  ", passing])
+    out2 = RepairLoop(pack=pack, verifier=verifier, client=c2, max_turns=4).run_task(
+        task, tmp_path / "work2"
+    )
+    assert out2.passed is True
+    assert out2.turns_used == 2
+    assert out2.attempts[0].failed_stage == "parse_edits"
+    assert out2.trajectories[0].diagnostics[0].code == "FORMAT_EMPTY_AT_LIMIT"
+    assert c2.seen_messages[1][2]["content"].strip()
+
+    # Case 3: Repeated EmptyOutputLimitError stops cleanly at max_turns
+    c3 = _FlakyLimitClient([EmptyOutputLimitError("hit cap")] * 3)
+    out3 = RepairLoop(pack=pack, verifier=verifier, client=c3, max_turns=3).run_task(
+        task, tmp_path / "work3"
+    )
+    assert out3.passed is False
+    assert out3.turns_used == 3
+    assert out3.final_attempt.failure_bucket == "format_or_protocol"
+
+    # Case 4: TimeoutError and plain ValueError still abort on Turn 1
+    for exc, expected_bucket, expected_code in (
+        (TimeoutError("http 503"), "timeout_or_transport", "TRANSPORT_TIMEOUT"),
+        (ValueError("bad json"), "format_or_protocol", "PROTOCOL_MALFORMED_RESPONSE"),
+    ):
+        cx = _FlakyLimitClient([exc, passing])
+        outx = RepairLoop(pack=pack, verifier=verifier, client=cx, max_turns=4).run_task(
+            task, tmp_path / f"work_{expected_code}"
+        )
+        assert outx.passed is False
+        assert outx.turns_used == 1
+        assert outx.final_attempt.failure_bucket == expected_bucket
+        assert outx.trajectories[0].diagnostics[0].code == expected_code
+
+
+def test_repair_loop_format_hint_matches_task_language(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from blood_agent_harness import EmptyOutputLimitError
+
+    pack = _make_pack(tmp_path)
+    seed_dir = Path(__file__).resolve().parents[1] / "benchmarks" / "seed"
+    task = [t for t in load_tasks(seed_dir) if t.task_id == "blood_a01_canonical_table"][0]
+    rust_task = replace(task, language="rust")
+    verifier = BloodVerificationRunner(pack, runner=_fake_blood_verifier_runner)
+    client = _ScriptedModelClient(["no fenced blocks", "still no fenced blocks"])
+    RepairLoop(pack=pack, verifier=verifier, client=client, max_turns=2).run_task(
+        rust_task, tmp_path / "work_rust"
+    )
+    assert "```rust file=<path>" in client.seen_messages[1][-1]["content"]
+
+    class _RustLimitClient:
+        model_name = "fake-rust"
+
+        def __init__(self) -> None:
+            self.seen_messages: list[list[dict[str, str]]] = []
+            self._calls = 0
+
+        def complete(self, messages: list[dict[str, str]]) -> str:
+            self.seen_messages.append([dict(m) for m in messages])
+            self._calls += 1
+            raise EmptyOutputLimitError("empty at cap")
+
+    rlc = _RustLimitClient()
+    RepairLoop(pack=pack, verifier=verifier, client=rlc, max_turns=2).run_task(
+        rust_task, tmp_path / "work_rust_limit"
+    )
+    assert "```rust file=<path>" in rlc.seen_messages[1][-1]["content"]

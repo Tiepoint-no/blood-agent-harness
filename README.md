@@ -13,16 +13,27 @@ Blood is moving fast through pre-alpha (`0.0.25` → `0.0.26` → `0.0.27` → `
 
 ## Measured Results (Pinned Blood `0.0.26`, Frozen Model Weights)
 
-All runs below used frozen model weights (zero fine-tuning), sealed repair feedback (hidden test assertion values stripped from repair turns; protected test files SHA-256 locked), and live `blood 0.0.26`, `cargo`, and `pytest` verification on 30 December 2026:
+All runs below used frozen model weights (zero fine-tuning), sealed repair feedback (hidden test assertion values stripped from repair turns; protected test files SHA-256 locked), and live `blood 0.0.26`, `cargo`, and `pytest` verification on 30–31 December 2026:
 
-| Model & Hardware | Suite | Raw (1 turn) | Checked Example (1 turn) | Checked Example (4 turns) | Failure Buckets on 4-Turn Run (`pass / comp / logic / fmt / transport`) |
+### `hard_v1` — 12 Algorithmic Blood Tasks (Event Streams, Stateful Parsing, Algorithms)
+
+| Model & Hardware | Context | Raw (1 turn) | Checked Example (1 turn) | Checked Example (4 turns) | Failure Buckets on 4-Turn Run (`pass / comp / logic / fmt / transport`) |
 |---|---|---:|---:|---:|---|
-| **GPT-OSS-20B** (70 W Intel Arc Pro B50) | `suite_v1` (30 Blood) | `5/30` (16.7%) | `24/30` (80.0%) | **`30/30` (100.0%)** | `30 / 0 / 0 / 0 / 0` (all 42 tasks: `38/42`, Python `5/6`, Rust `3/6`) |
-| **Qwen2.5-Coder-7B** (RTX 2080 Ti) | `suite_v1` (30 Blood) | `5/30` (16.7%) | `15/30` (50.0%) | **`20/30` (66.7%)** | `20 / 9 / 1 / 0 / 0` (all 42 tasks: `26/42`, Python `4/6`, Rust `2/6`) |
-| **GPT-OSS-20B** (70 W Intel Arc Pro B50) | `hard_v1` (12 Blood) | `0/12` (0.0%) | `1/12` (8.3%) | **`8/12` (66.7%)** | `8 / 0 / 0 / 0 / 4` (`4/4` Algorithms; all 4 misses were gateway output-cap `HTTP 503`) |
-| **Qwen2.5-Coder-7B** (RTX 2080 Ti) | `hard_v1` (12 Blood) | `0/12` (0.0%) | `0/12` (0.0%) | **`0/12` (0.0%)** | `0 / 10 / 2 / 0 / 0` |
+| **Mistral 5 Flash** (4× RTX PRO 6000 Blackwell) | `8K` | `0/12` (0.0%) | **`11/12` (91.7%)** | **`12/12` (100.0%)** | `12 / 0 / 0 / 0 / 0` (mean `1.08` turns, `227.1 s`) |
+| **Mistral 5 Nano** (1× RTX PRO 6000 Blackwell) | `8K` | `0/12` (0.0%) | **`10/12` (83.3%)** | **`9/12` (75.0%)** | `9 / 0 / 0 / 3 / 0` (3 empty-at-4096 cap; `0` compiler/logic) |
+| **GPT-OSS-20B** (70 W Intel Arc Pro B50) | `4K` | `0/12` (0.0%) | `1/12` (8.3%) | **`8/12` (66.7%)** | `8 / 0 / 0 / 0 / 4` (`4/4` Algorithms; 4 context-cap `HTTP 503`) |
+| **Qwen2.5-Coder-7B** (RTX 2080 Ti) | `8K` | `0/12` (0.0%) | `0/12` (0.0%) | **`0/12` (0.0%)** | `0 / 10 / 2 / 0 / 0` |
 
-*Methodology notes: Single run per cell at default gateway decoding settings; `suite_v1` and `hard_v1` are reported separately because they have different denominators; Rust and Python parity tasks in `suite_v1` do not receive an equivalent Blood skill card.*
+### `suite_v1` — 30 Blood Tasks + 12 Matched Rust & Python Parity Tasks (`42` Total)
+
+| Model & Hardware | Raw Blood (1 turn) | Checked Blood (1 turn) | Checked Blood (4 turns) | All 42 Tasks (4 turns) | Failure Buckets on 4-Turn Run (`pass / comp / logic / fmt / transport`) |
+|---|---:|---:|---:|---:|---|
+| **Mistral 5 Flash** (4× RTX PRO 6000 Blackwell) | `15/30` (50.0%) | **`27/30` (90.0%)** | `28/30` (93.3%) | **`40/42` (95.2%)** | `40 / 0 / 0 / 2 / 0` (Python `6/6`, Rust `6/6`; 2 empty-at-4096 cap) |
+| **Mistral 5 Nano** (1× RTX PRO 6000 Blackwell) | `11/30` (36.7%) | `26/30` (86.7%) | `27/30` (90.0%) | **`39/42` (92.9%)** | `39 / 0 / 0 / 3 / 0` (Python `6/6`, Rust `6/6`; 3 empty-at-4096 cap) |
+| **GPT-OSS-20B** (70 W Intel Arc Pro B50) | `5/30` (16.7%) | `24/30` (80.0%) | **`30/30` (100.0%)** | `38/42` (90.5%) | `38 / 3 / 0 / 0 / 1` (Blood `30/30`, Python `5/6`, Rust `3/6`) |
+| **Qwen2.5-Coder-7B** (RTX 2080 Ti) | `5/30` (16.7%) | `15/30` (50.0%) | `20/30` (66.7%) | `26/42` (61.9%) | `26 / 10 / 6 / 0 / 0` (Blood `20/30`, Python `4/6`, Rust `2/6`) |
+
+*Methodology notes: Single run per cell at default gateway decoding settings (so separate single-run cells, such as Nano's `10/12` 1-turn vs `9/12` 4-turn on `hard_v1`, can vary non-monotonically when borderline tasks hit the output cap); `suite_v1` and `hard_v1` are reported separately because they have different denominators; Rust and Python parity tasks in `suite_v1` do not receive an equivalent Blood skill card. Blackwell `suite_v1` and `hard_v1` runs above were collected prior to `EmptyOutputLimitError` turn recovery (`FORMAT_EMPTY_AT_LIMIT`), when an empty response at the `4,096`-token completion cap halted immediately on that turn. On a separate live `blood 0.0.28` + `packs/blood-0.0.28` verification slice (Category D, 6 Blood parity tasks repinned to `0.0.28`), `GPT-OSS-20B` scored `5/6` Turn 1 (`83.3%`) and `6/6` Turn 4 (`100.0%`, `0` errors) with zero weight changes.*
 
 ---
 
