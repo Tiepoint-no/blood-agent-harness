@@ -1,7 +1,7 @@
 [
   {
     "code": "BLOOD_PARSE_CATCH",
-    "pattern": "^(?:syntax_error\\b.*(?:\\?\\?\\s*catch\\b|expected comma, newline or \\}.*\\bstd\\.(?:Malformed|Overflow)\\s*\\{)|non_exhaustive_match\\b.*\\bcatch\\b.*\\bstd\\.(?:Malformed|Overflow)\\b)",
+    "pattern": "^(?:syntax_error\\b.*(?:\\bstd\\.num\\.parse_u64\\(.*\\)\\s*\\?\\?\\s*catch\\b|expected comma, newline or \\}.*\\bstd\\.(?:Malformed|Overflow)\\s*\\{)|non_exhaustive_match\\b.*\\bcatch\\b.*\\bstd\\.(?:Malformed|Overflow)\\b)",
     "hint": "For distinct parse outcomes, use one exhaustive `catch` directly on the call. Remove adjacent `??`. Handle `std.Malformed { .. }` and `std.Overflow {}` separately with a value or a declared failure."
   },
   {
