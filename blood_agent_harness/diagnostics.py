@@ -40,7 +40,10 @@ DEFAULT_DIAGNOSTICS_MAP: tuple[dict[str, str], ...] = (
         ),
     },
     {
-        "pattern": r"needs\s*\{|missing capability|effect|undeclared.*needs|service_wiring",
+        "pattern": (
+            r"needs\s*\{|missing capability|effect(?!s?\.blood\b)|"
+            r"undeclared.*needs|service_wiring"
+        ),
         "code": "BLOOD_EFFECT_NEEDS",
         "hint": (
             "Declare required ambient effects after `-> ReturnType` (`needs { std.sys.Fs }`) "
@@ -133,16 +136,12 @@ _QUERY_V2_HEADER_RE = re.compile(
 _QUERY_V2_AT_LOC_RE = re.compile(
     r"(?<=\s)at\s+(?P<file>[^\s:()]+):(?P<line>\d+):(?P<col>\d+)(?:\s+\(expr\s+\d+\))?$"
 )
-_QUERY_V2_ARROW_LOC_RE = re.compile(
-    r"^\s*-->\s*(?P<file>[^\s:]+):(?P<line>\d+):(?P<col>\d+)\s*$"
-)
+_QUERY_V2_ARROW_LOC_RE = re.compile(r"^\s*-->\s*(?P<file>[^\s:]+):(?P<line>\d+):(?P<col>\d+)\s*$")
 _QUERY_V2_SNIPPET_RE = re.compile(r"^\s*\d+\s*\|\s*(?P<src>.+)$")
 _BLOOD_TEST_HEADER_RE = re.compile(
     r"^(?P<test>[A-Za-z_][A-Za-z0-9_.-]*)\s+\(depth\s+\d+,[^)]+\)\s+(?:vm|native)\b"
 )
-_BLOOD_TEST_FAIL_RE = re.compile(
-    r"^\s+(?:fail(?:\s+cases=\d+)?|refused):\s*(?P<reason>.+)$"
-)
+_BLOOD_TEST_FAIL_RE = re.compile(r"^\s+(?:fail(?:\s+cases=\d+)?|refused):\s*(?P<reason>.+)$")
 
 
 def strip_ansi(text: str) -> str:
@@ -189,6 +188,10 @@ def load_diagnostics_map(path: Path | None) -> tuple[dict[str, str], ...]:
     return tuple(entries)
 
 
+_TRAILING_FILE_SUFFIX_RE = re.compile(r"\s*\([^()\s]+\.blood\)\s*$")
+_STRIP_STR_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\])*"?|//.*')
+
+
 def _match_hint(
     message: str,
     code: str,
@@ -218,10 +221,17 @@ def _match_hint(
     if code == "dot_call" and message.startswith("no method `.slice` on `str`"):
         return "Use s[a..b] with byte offsets at UTF-8 boundaries."
 
-    combined = f"{code} {message} {source_line}"
+    clean_message = _TRAILING_FILE_SUFFIX_RE.sub("", message)
+    combined = f"{code} {clean_message} {source_line}"
     for rule in diagnostics_map:
         if re.search(rule["pattern"], combined, re.IGNORECASE):
             return rule["hint"]
+    stripped_line = _STRIP_STR_COMMENT_RE.sub(" ", source_line)
+    if re.search(r"\?\?\s*catch\b", stripped_line):
+        return (
+            "Do not combine `??` with `catch`. Handle fallible calls directly in "
+            "`catch { ... }`; `??` is only for `Option<T>`."
+        )
     return ""
 
 
@@ -579,6 +589,11 @@ _REPAIR_PATTERNS = (
         "Check every Vec.pop() for std.NotFound, even after a length guard. "
         "Use a typed `std.NotFound {}` catch arm. Keep the signature unchanged.",
     ),
+    (
+        re.compile(r"\?\?\s*catch\b"),
+        "Do not combine `??` with `catch`. Handle `fails` calls directly in `catch { ... }`; "
+        "`??` is only for `Option<T>`.",
+    ),
 )
 
 
@@ -589,7 +604,7 @@ def _repair_hints(path: Path, root: Path) -> list[str]:
     except OSError:
         return []
     # Skip quoted text and line comments when looking for ported syntax.
-    code = [re.sub(r'"(?:\\.|[^"\\])*"?|//.*', " ", line) for line in lines]
+    code = [_STRIP_STR_COMMENT_RE.sub(" ", line) for line in lines]
     hints = []
     for pattern, advice in _REPAIR_PATTERNS:
         hits = [(i, match) for i, line in enumerate(code, 1) if (match := pattern.search(line))]
@@ -623,10 +638,23 @@ def blood_compiler_feedback(
         except (OSError, RuntimeError, ValueError):
             continue
     if not visible:
-        return (
+        hints: list[str] = []
+        for name in sorted(editable_files):
+            try:
+                candidate = (root / name).resolve()
+                if candidate.is_file() and candidate.is_relative_to(root):
+                    hints.extend(_repair_hints(candidate, root))
+                    if len(hints) >= 3:
+                        break
+            except (OSError, RuntimeError, ValueError):
+                continue
+        base_msg = (
             "Compilation failed outside the editable source or without a location. "
             "Check the original namespace, visibility, function signatures and effects."
         )
+        if not hints:
+            return base_msg
+        return base_msg + "\nWhole-file checks before resubmitting:\n" + "\n".join(hints[:3])
     hints = [hint for path in sources for hint in _repair_hints(path, root)]
     if not hints:
         return compress_diagnostics(tuple(visible), workspace=workspace)

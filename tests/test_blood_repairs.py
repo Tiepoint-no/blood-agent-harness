@@ -327,3 +327,46 @@ def test_v4_distinguishes_parse_arms_from_ambient_effects(tmp_path: Path) -> Non
     assert "needs" in diagnose("missing_capability", "missing capability", "read()")
     assert "needs" in diagnose("missing_effect", "undeclared service", "read()")
     assert "catch" not in diagnose("syntax_error", "missing )", "throw std.Malformed { .. }")
+
+
+def test_default_diagnostics_strip_effects_filename_and_handle_fallback_catch() -> None:
+    raw_plain = (
+        "[load] rejected syntax_error: expected `}` (effects.blood) at effects.blood:6:5\n"
+        "  6 |     let x = 1 +"
+    )
+    (diag_plain,) = parse_diagnostics("", raw_plain)
+    assert "ambient effects" not in diag_plain.hint
+
+    raw_missing = "[check] rejected missing_effect: undeclared effect at app.blood:2:3"
+    (diag_missing,) = parse_diagnostics("", raw_missing)
+    assert "ambient effects" in diag_missing.hint
+
+    raw_combo = (
+        "[load] rejected syntax_error: expected `}` (effects.blood) at effects.blood:6:5\n"
+        "  6 |     let x = parse(s) ?? catch { _ => 0 }"
+    )
+    (diag_combo,) = parse_diagnostics("", raw_combo)
+    assert "Do not combine `??` with `catch`" in diag_combo.hint
+
+    # String literals and line comments containing `?? catch` must not trigger the fallback hint
+    raw_comment = (
+        "[load] rejected syntax_error: expected `}` (effects.blood) at effects.blood:6:5\n"
+        '  6 |     let note = "avoid ?? catch" // ?? catch'
+    )
+    (diag_comment,) = parse_diagnostics("", raw_comment)
+    assert "Do not combine `??` with `catch`" not in diag_comment.hint
+
+
+def test_compiler_feedback_scans_editable_files_when_diagnostics_only_hit_protected_files(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "solution.blood").write_text(
+        "let mut total: u64 = 0\nlet x = parse(s) ?? catch { _ => 0 }\n"
+    )
+    (tmp_path / "cases.blood").write_text("let secret_case = 999\n")
+    external = Diagnostic("cases.blood", 3, 5, "error", "unbound_name", "solve (cases.blood)")
+    msg = blood_compiler_feedback((external,), tmp_path, frozenset({"solution.blood"}))
+    assert "Whole-file checks before resubmitting:" in msg
+    assert "`let total`" in msg
+    assert "Do not combine `??` with `catch`" in msg
+    assert "secret_case" not in msg and "999" not in msg
