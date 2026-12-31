@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import re
@@ -9,7 +10,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -48,6 +49,20 @@ _FILE_BLOCK_RE = re.compile(
 
 class EmptyOutputLimitError(ValueError):
     """Raised when a model exhausts its output token cap before emitting content."""
+
+
+def _workspace_editable_fingerprint(workspace: Path, editable_files: Sequence[str]) -> str:
+    """Deterministic SHA-256 fingerprint of all editable files currently on disk."""
+    root = workspace.resolve()
+    canonical: list[tuple[str, str]] = []
+    for rel in sorted(editable_files):
+        target = (workspace / rel).resolve()
+        target.relative_to(root)
+        content = (
+            target.read_text(encoding="utf-8", errors="ignore").strip() if target.is_file() else ""
+        )
+        canonical.append((rel, content))
+    return hashlib.sha256(json.dumps(canonical).encode("utf-8")).hexdigest()
 
 
 class ModelClient(Protocol):
@@ -707,6 +722,7 @@ class RepairLoop:
 
         attempts: list[AttemptResult] = []
         trajectories: list[TrajectoryRecord] = []
+        seen_candidates: dict[str, int] = {}
 
         for turn in range(1, self.max_turns + 1):
             t0 = time.perf_counter()
@@ -934,6 +950,21 @@ class RepairLoop:
                     trajectories=tuple(trajectories),
                 )
 
+            is_non_timeout_infra = any(
+                stage.is_infra_failure and not stage.timed_out for stage in report.stages
+            )
+            repeat_notice = ""
+            if not is_non_timeout_infra:
+                fingerprint = _workspace_editable_fingerprint(workspace, task.editable_files)
+                prior_turn = seen_candidates.get(fingerprint)
+                seen_candidates.setdefault(fingerprint, turn)
+                if prior_turn is not None:
+                    repeat_notice = (
+                        f"Repeat detected: your submission matches rejected turn {prior_turn} "
+                        f"verbatim. Change the failing logic instead of repeating turn "
+                        f"{prior_turn}.\n"
+                    )
+
             if lang == "blood" and report.failed_stage in {"vm_test", "native_test"}:
                 feedback = blood_test_feedback(report.diagnostics, task.prompt)
             elif lang == "blood" and report.failed_stage in {"check", "lint"}:
@@ -945,6 +976,7 @@ class RepairLoop:
                 {
                     "role": "user",
                     "content": (
+                        f"{repeat_notice}"
                         f"Verification failed at stage `{report.failed_stage}` "
                         f"(bucket: `{report.failure_bucket}`).\n"
                         f"Diagnostics:\n{feedback}\n\n"

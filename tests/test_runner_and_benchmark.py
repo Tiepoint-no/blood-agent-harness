@@ -470,11 +470,15 @@ def test_repair_uses_public_contract_without_disclosing_test_values(tmp_path: Pa
     def run(cmd, cwd, env, timeout):
         if "test" not in cmd:
             return 0, "", ""
-        return 1, "", (
-            "query-v2 test scope=workspace\n"
-            "hidden.example (depth 0, Direct) vm\n"
-            f"  fail cases=1: assertion_failed: {next(failures, 'failed')}\n"
-            "  rerun: blood test hidden.example --engine vm\n"
+        return (
+            1,
+            "",
+            (
+                "query-v2 test scope=workspace\n"
+                "hidden.example (depth 0, Direct) vm\n"
+                f"  fail cases=1: assertion_failed: {next(failures, 'failed')}\n"
+                "  rerun: blood test hidden.example --engine vm\n"
+            ),
         )
 
     verifier = BloodVerificationRunner(pack, runner=run)
@@ -579,9 +583,7 @@ def test_openai_client_classifies_empty_output_limit_vs_malformed(monkeypatch) -
     stop_blank = {
         "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "   "}}]
     }
-    monkeypatch.setattr(
-        urllib.request, "urlopen", lambda req, timeout=120.0: _FakeResp(stop_blank)
-    )
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=120.0: _FakeResp(stop_blank))
     assert client.complete([{"role": "user", "content": "hi"}]) == "   "
 
     # Non-empty truncated content still returns text so RepairLoop can inspect / retry
@@ -700,3 +702,115 @@ def test_repair_loop_format_hint_matches_task_language(tmp_path: Path) -> None:
         rust_task, tmp_path / "work_rust_limit"
     )
     assert "```rust file=<path>" in rlc.seen_messages[1][-1]["content"]
+
+
+def test_repair_loop_flags_consecutive_and_ping_pong_repeats(tmp_path: Path) -> None:
+    pack = _make_pack(tmp_path)
+    seed_dir = Path(__file__).resolve().parents[1] / "benchmarks" / "seed"
+    task = [t for t in load_tasks(seed_dir) if t.task_id == "blood_a01_canonical_table"][0]
+    verifier = BloodVerificationRunner(pack, runner=_fake_blood_verifier_runner)
+
+    bad_a = (
+        "```blood file=parser.blood\n"
+        "namespace task_a01_canonical_table\n"
+        "pub fn canonical_label(name: &mut str) -> str { name }\n"
+        "```\n"
+    )
+    bad_b = (
+        "```blood file=parser.blood\n"
+        "namespace task_a01_canonical_table\n"
+        "pub fn canonical_label(name: str) -> str { let mut x = name; x }\n"
+        "```\n"
+    )
+    # Turn 1: bad_a (new), Turn 2: bad_b (new), Turn 3: bad_a (ping-pong to turn 1),
+    # Turn 4: bad_a (consecutive repeat of turn 1), Turn 5: bad_b (repeats turn 2)
+    client = _ScriptedModelClient([bad_a, bad_b, bad_a, bad_a, bad_b, bad_a])
+    outcome = RepairLoop(pack=pack, verifier=verifier, client=client, max_turns=6).run_task(
+        task, tmp_path / "work_repeats"
+    )
+    assert outcome.passed is False
+    assert outcome.turns_used == 6
+    assert "Repeat detected" not in client.seen_messages[1][-1]["content"]
+    assert "Repeat detected" not in client.seen_messages[2][-1]["content"]
+    t4_prompt = client.seen_messages[3][-1]["content"]
+    assert "Repeat detected: your submission matches rejected turn 1 verbatim." in t4_prompt
+    t5_prompt = client.seen_messages[4][-1]["content"]
+    assert "Repeat detected: your submission matches rejected turn 1 verbatim." in t5_prompt
+    t6_prompt = client.seen_messages[5][-1]["content"]
+    assert "Repeat detected: your submission matches rejected turn 2 verbatim." in t6_prompt
+    for rel in task.protected_files:
+        assert task.baseline_files[rel] not in t4_prompt
+
+
+def test_repair_loop_repeat_fingerprint_tracks_full_multi_file_workspace(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    pack = _make_pack(tmp_path)
+    seed_dir = Path(__file__).resolve().parents[1] / "benchmarks" / "seed"
+    base_task = [t for t in load_tasks(seed_dir) if t.task_id == "blood_a01_canonical_table"][0]
+    multi_task = replace(
+        base_task,
+        editable_files=("a.blood", "b.blood"),
+        baseline_files={**base_task.baseline_files, "a.blood": "a0", "b.blood": "b0"},
+    )
+
+    def _always_fail_check(cmd, cwd, env, timeout_s):
+        return (1, "", "a.blood:1:1: error[E1]: failed\n")
+
+    verifier = BloodVerificationRunner(pack, runner=_always_fail_check)
+    # T1: {a1, b1}; T2: {b2} -> {a1, b2}; T3: {a2, b1} -> {a2, b1};
+    # T4: {b2} -> {a2, b2} (NEW state, must NOT collide with T2!);
+    # T5: {a1} -> {a1, b2} (exact repeat of T2!)
+    turns = [
+        "```blood file=a.blood\na1\n```\n```blood file=b.blood\nb1\n```",
+        "```blood file=b.blood\nb2\n```",
+        "```blood file=a.blood\na2\n```\n```blood file=b.blood\nb1\n```",
+        "```blood file=b.blood\nb2\n```",
+        "```blood file=a.blood\na1\n```",
+        "```blood file=a.blood\na3\n```",
+    ]
+    client = _ScriptedModelClient(turns)
+    RepairLoop(pack=pack, verifier=verifier, client=client, max_turns=6).run_task(
+        multi_task, tmp_path / "work_multi"
+    )
+    assert "Repeat detected" not in client.seen_messages[4][-1]["content"]
+    assert (
+        "Repeat detected: your submission matches rejected turn 2 verbatim."
+        in client.seen_messages[5][-1]["content"]
+    )
+
+
+def test_repair_loop_skips_repeat_tracking_on_non_timeout_infra_failure(tmp_path: Path) -> None:
+    pack = _make_pack(tmp_path)
+    seed_dir = Path(__file__).resolve().parents[1] / "benchmarks" / "seed"
+    task = [t for t in load_tasks(seed_dir) if t.task_id == "blood_a01_canonical_table"][0]
+    calls = {"n": 0}
+
+    def _flaky_infra(cmd, cwd, env, timeout_s):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return (127, "", "blood_not_found")
+        return (1, "", "parser.blood:1:1: error[E1]: failed\n")
+
+    verifier = BloodVerificationRunner(pack, runner=_flaky_infra)
+    same = "```blood file=parser.blood\nnamespace task_a01_canonical_table\n```\n"
+    client = _ScriptedModelClient([same, same, same])
+    RepairLoop(pack=pack, verifier=verifier, client=client, max_turns=3).run_task(
+        task, tmp_path / "work_infra"
+    )
+    # Turn 2 retries the exact code after a Turn 1 infra failure -> must NOT flag repeat
+    assert "Repeat detected" not in client.seen_messages[2][-1]["content"]
+
+    # Contrast: timeout (exit 124) IS tracked as a rejected submission so loops still break
+    def _always_timeout(cmd, cwd, env, timeout_s):
+        return (124, "", "command timed out")
+
+    to_verifier = BloodVerificationRunner(pack, runner=_always_timeout)
+    to_client = _ScriptedModelClient([same, same, same])
+    RepairLoop(pack=pack, verifier=to_verifier, client=to_client, max_turns=3).run_task(
+        task, tmp_path / "work_timeout"
+    )
+    assert (
+        "Repeat detected: your submission matches rejected turn 1 verbatim."
+        in to_client.seen_messages[2][-1]["content"]
+    )
