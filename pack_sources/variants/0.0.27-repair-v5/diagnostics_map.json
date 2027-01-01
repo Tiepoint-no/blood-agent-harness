@@ -1,0 +1,92 @@
+[
+  {
+    "code": "BLOOD_PARSE_CATCH",
+    "pattern": "^(?:syntax_error\\b.*(?:\\bstd\\.num\\.parse_u64\\(.*\\)\\s*\\?\\?\\s*catch\\b|expected comma, newline or \\}.*\\bstd\\.(?:Malformed|Overflow)\\s*\\{)|non_exhaustive_match\\b.*\\bcatch\\b.*\\bstd\\.(?:Malformed|Overflow)\\b)",
+    "hint": "For distinct parse outcomes, use one exhaustive `catch` directly on the call. Remove adjacent `??`. Handle `std.Malformed { .. }` and `std.Overflow {}` separately with a value or a declared failure."
+  },
+  {
+    "code": "BLOOD_PARSE_ALREADY_HANDLED",
+    "pattern": "^unreachable_catch_arm\\b.*\\bstd\\.num\\.parse_u64\\(.*\\)\\s*\\?\\?[^\\n]*\\bcatch\\s*\\{",
+    "hint": "The `??` fallback already handled the parse failures. For different outcomes, remove that fallback and put one exhaustive `catch` directly on the call. Give each arm its own result."
+  },
+  {
+    "code": "BLOOD_ASCII_LOWER_STR",
+    "pattern": "^(?:dot_call no method `\\.to_ascii_lowercase` on `str`|unbound_name std\\.text\\.to_ascii_lowercase\\b|type_mismatch expected `u8`, found `str`.*\\bstd\\.text\\.ascii_lower\\s*\\()",
+    "hint": "For a string use `std.text.ascii_lower_str(s)`. The helper `std.text.ascii_lower(b)` takes one byte."
+  },
+  {
+    "code": "BLOOD_INTERPOLATE",
+    "pattern": "^(?:invalid_operator found `str`; `str` has no `\\+`|unbound_name std\\.num\\.to_str\\b)",
+    "hint": "Use interpolation like `\"$n\"` or `\"${a}${b}\"`. Replace string `+=` with `s.push(part)` on an owned string."
+  },
+  {
+    "code": "BLOOD_SYNTAX_MUT",
+    "hint": "Blood passes mutable arguments as call-site `mut name`, not `&mut name`.",
+    "pattern": "&mut\\b"
+  },
+  {
+    "code": "BLOOD_SYNTAX_LET_MUT",
+    "hint": "Remove `mut` after `let`: Blood local bindings are mutable by default (`let i: u64 = 0; i += 1`).",
+    "pattern": "\\blet\\s+mut\\b"
+  },
+  {
+    "code": "BLOOD_SYNTAX_ENUM_DOT",
+    "hint": "Blood enum variants require a leading dot: `.Some(x)`, `.None`, `.Ok(x)`, `.Err(e)`.",
+    "pattern": "\\b(?:Some|None|Ok|Err)\\s*\\(|\\bNone\\b"
+  },
+  {
+    "code": "BLOOD_EFFECT_FAILS",
+    "hint": "Blood uses typed `fails { ErrorType }` clauses with `fail`, `try`, `?`, and `catch { ... }`, not Rust `Result<T, E>`.",
+    "pattern": "\\bResult\\s*<"
+  },
+  {
+    "code": "BLOOD_EFFECT_NEEDS",
+    "hint": "Declare required ambient effects after `-> ReturnType` (`needs { std.sys.Fs }`) without widening package.blood caps.",
+    "pattern": "needs\\s*\\{|missing capability|effect(?!s?\\.blood\\b)|undeclared.*needs|service_wiring"
+  },
+  {
+    "code": "BLOOD_EFFECT_UNHANDLED_FAIL",
+    "hint": "Either propagate with `?` and list the error in `fails { ... }`, inspect with `try expr`, or handle with `catch { ... }`.",
+    "pattern": "unhandled.*fail|fails\\s*\\{|cannot propagate"
+  },
+  {
+    "code": "BLOOD_SYNTAX_VEC",
+    "hint": "Start an empty vector with a typed literal, e.g. `let xs: Vec<u64> = []`. For repeated values use `Vec.filled(n, 0)`.",
+    "pattern": "^syntax_error a path uses dots: `Vec\\.new`|\\bVec\\.new\\s*(?:<|\\()|\\[0\\s*;"
+  },
+  {
+    "code": "BLOOD_SYNTAX_CLOSURE",
+    "hint": "Blood closures use brace arrow syntax `{ x => x.ok }`, not Rust `|x| x.ok`.",
+    "pattern": "(?:[=(,{]\\s*)\\|\\s*[A-Za-z_][A-Za-z0-9_]*\\s*\\|"
+  },
+  {
+    "code": "BLOOD_SYNTAX_CAST",
+    "hint": "Use explicit conversion methods like `x.to_u64()` instead of Rust `as` casts.",
+    "pattern": "\\bas\\s+(?:u8|u16|u32|u64|i8|i16|i32|i64|f32|f64|usize)\\b"
+  },
+  {
+    "code": "BLOOD_SYNTAX_RUST_TRANSFER",
+    "hint": "Blood uses `namespace`, dotted `std.*` paths (`std.u64.MAX`, no `use std::`), and `is` / `catch` pattern matching.",
+    "pattern": "\\bmatch\\b|\\buse\\s+std::|\\bu64::MAX\\b"
+  },
+  {
+    "code": "BLOOD_V026_CONST_PATTERN",
+    "hint": "In Blood 0.0.26+, `{ CONST }` in patterns binds a local variable; write `{ CONST: CONST }` to match a constant or unit variant.",
+    "pattern": "const.*pattern|binds.*local|7118"
+  },
+  {
+    "code": "BLOOD_ENGINE_MISMATCH",
+    "hint": "Seeded `std.tape` and `Deterministic` tests require `--engine vm`; host-effect tests (`Fs`, `Stdio`, `MemFs`) require `--engine native`.",
+    "pattern": "std\\.tape|Deterministic|engine.*vm|requires vm|MemFs|host effect"
+  },
+  {
+    "code": "BLOOD_SYNTAX_BLOCK_COMMENT",
+    "hint": "Blood has no `/* ... */` block comments; use `//` line comments only.",
+    "pattern": "block comments|/\\*"
+  },
+  {
+    "code": "BLOOD_STDLIB_NO_STD_STR",
+    "hint": "Blood has no `std.str` module; use string methods (`s.len()`, `s.contains(sub)`, `s.split(sep)`, `s.trim()`) or `std.text.*`.",
+    "pattern": "\\bstd\\.str\\b"
+  }
+]

@@ -226,7 +226,14 @@ def test_numeric_repair_checks_final_transition_without_operands() -> None:
 
 
 @pytest.mark.parametrize(
-    "variant", ["0.0.27-repair", "0.0.27-repair-v2", "0.0.27-repair-v3", "0.0.27-repair-v4"]
+    "variant",
+    [
+        "0.0.27-repair",
+        "0.0.27-repair-v2",
+        "0.0.27-repair-v3",
+        "0.0.27-repair-v4",
+        "0.0.27-repair-v5",
+    ],
 )
 def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path, variant: str) -> None:
     root = Path(__file__).resolve().parents[1]
@@ -244,7 +251,9 @@ def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path, varia
     # Reconstruct the verified variant offline using the original compiler metadata.
     shutil.copyfile(source / "verified-manifest.json", tmp_path / "manifest.json")
     for name in ("stdlib_index.json", "diagnostics_map.json"):
-        origin = source if name == "diagnostics_map.json" and variant.endswith("-v4") else base
+        origin = (
+            source if name == "diagnostics_map.json" and variant.endswith(("-v4", "-v5")) else base
+        )
         shutil.copyfile(origin / name, tmp_path / name)
     (tmp_path / "skills").mkdir()
     for tier, text in cards.items():
@@ -281,13 +290,20 @@ def test_compact_027_repair_variant_preserves_shipped_pack(tmp_path: Path, varia
     v3 = "64237719ba0a46a862cb5c4630b19bdff4a98a434f193e61587fb9d13abd6861"
     if variant.endswith("-v3"):
         assert pack.pack_sha256 == v3
-    if variant.endswith("-v4"):
+    if variant.endswith(("-v4", "-v5")):
         assert pack.pack_sha256 != v3
         assert pack.skill_token_estimates["compact"] < 907  # Verified v3 compact size.
         assert "std.Malformed { .. } => 1" in code and "std.Overflow {} => fail" in code
         assert 'tag == "log"' in code and 'tag.starts_with("log.")' in code
         assert "?? catch" not in code
         assert all(term not in card for term in ("localhost", "127.0.0.1", "parse_or_default"))
+
+    if variant.endswith("-v5"):
+        assert "std.text.ascii_lower_str(" in code
+        assert "let labels: Vec<str> = []" in code
+        assert '"$name-$n"' in code
+        assert "collect_tags" not in card and "digest_items" not in card
+        assert pack.skill_token_estimates["compact"] <= 750
 
 
 def test_parse_advice_is_shared_across_public_reasons() -> None:
@@ -301,8 +317,9 @@ def test_parse_advice_is_shared_across_public_reasons() -> None:
     assert msg.count("std.Overflow") == 1
 
 
-def test_v4_distinguishes_parse_arms_from_ambient_effects(tmp_path: Path) -> None:
-    source = Path(__file__).resolve().parents[1] / "pack_sources/variants/0.0.27-repair-v4"
+@pytest.mark.parametrize("version", ["v4", "v5"])
+def test_distinguishes_parse_arms_from_ambient_effects(tmp_path: Path, version: str) -> None:
+    source = Path(__file__).resolve().parents[1] / f"pack_sources/variants/0.0.27-repair-{version}"
     rules = load_diagnostics_map(source / "diagnostics_map.json")
 
     def diagnose(code: str, message: str, line: str) -> str:
@@ -370,3 +387,34 @@ def test_compiler_feedback_scans_editable_files_when_diagnostics_only_hit_protec
     assert "`let total`" in msg
     assert "Do not combine `??` with `catch`" in msg
     assert "secret_case" not in msg and "999" not in msg
+
+
+def test_v5_targets_lowercase_vectors_and_interpolation(tmp_path: Path) -> None:
+    source = Path(__file__).resolve().parents[1] / "pack_sources/variants/0.0.27-repair-v5"
+    rules = load_diagnostics_map(source / "diagnostics_map.json")
+
+    def diagnose(code: str, message: str, line: str) -> str:
+        (tmp_path / "example.blood").write_text(line)
+        raw = f"[check] rejected {code}: {message} (example.blood) at example.blood:1:5"
+        return parse_diagnostics("", raw, diagnostics_map=rules, workspace=tmp_path)[0].hint
+
+    method = "no method `.to_ascii_lowercase` on `str`"
+    wrong_type = "expected `u8`, found `str`"
+    lower = "std.text.ascii_lower_str"
+    assert lower in diagnose("dot_call", method, "s.to_ascii_lowercase()")
+    assert lower in diagnose("type_mismatch", wrong_type, "std.text.ascii_lower(s)")
+    assert lower in diagnose("unbound_name", "std.text.to_ascii_lowercase is not bound", "")
+    assert lower not in diagnose(
+        "dot_call", method.replace("str", "Item"), "x.to_ascii_lowercase()"
+    )
+    assert lower not in diagnose("type_mismatch", wrong_type, "emit(s)")
+    assert lower not in diagnose(
+        "type_mismatch", "expected `u8`, found `u64`", "std.text.ascii_lower(n)"
+    )
+    vec = "a path uses dots: `Vec.new`"
+    assert "[]" in diagnose("syntax_error", vec, "let a = Vec::new()")
+    assert "[]" not in diagnose("syntax_error", vec.replace("Vec", "Map"), "Map::new()")
+    assert "interpolat" in diagnose("invalid_operator", "found `str`; `str` has no `+`", "a + b")
+    assert "interpolat" not in diagnose(
+        "invalid_operator", "found `Foo`; `Foo` has no `+`", "a + b"
+    )
