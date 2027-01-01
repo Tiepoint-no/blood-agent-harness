@@ -144,6 +144,7 @@ def offline_blood_env(cache_dir: Path | None = None) -> dict[str, str]:
         val = os.environ.get(key)
         if val is not None:
             env[key] = val
+    env["BLOOD_TOOLCHAIN"] = "local"
     env["BLOOD_TOOLCHAIN_AUTO"] = "0"
     env["BLOOD_OFFLINE"] = "1"
     if cache_dir is not None:

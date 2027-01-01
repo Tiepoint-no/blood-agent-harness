@@ -20,6 +20,7 @@ from blood_agent_harness.pack import (
 def _fake_runner_for_version(version: str, *, fail_snippet_token: str = ""):
     def runner(cmd: list[str], cwd: Path | None, env: dict[str, str], timeout_s: float):
         assert env.get("BLOOD_OFFLINE") == "1"
+        assert env.get("BLOOD_TOOLCHAIN") == "local"
         assert env.get("BLOOD_TOOLCHAIN_AUTO") == "0"
         if cmd[1:] == ["--version"]:
             return 0, f"blood {version} (abc1234)\n", ""
@@ -106,6 +107,7 @@ def test_offline_env_strips_secret_env_vars(monkeypatch) -> None:
     monkeypatch.setenv("CUSTOM_GATEWAY_TOKEN", "dummy-gateway-token")
     env = offline_blood_env()
     assert env["BLOOD_OFFLINE"] == "1"
+    assert env["BLOOD_TOOLCHAIN"] == "local"
     assert env["BLOOD_TOOLCHAIN_AUTO"] == "0"
     assert "OPENAI_API_KEY" not in env
     assert "CUSTOM_GATEWAY_TOKEN" not in env
@@ -361,7 +363,7 @@ def test_default_command_runner_kills_process_group_and_handles_permission_error
     assert "timed out" in err_to
 
 
-@pytest.mark.parametrize("version", ["0.0.25", "0.0.26", "0.0.27", "0.0.28"])
+@pytest.mark.parametrize("version", ["0.0.25", "0.0.26", "0.0.27", "0.0.28", "0.0.30"])
 def test_shipped_skills_match_sources_and_verified_examples(version: str) -> None:
     root = Path(__file__).resolve().parents[1]
     source = root / "pack_sources" / version
@@ -410,3 +412,16 @@ def test_shipped_027_to_028_pack_diff_is_clean() -> None:
     assert diff.to_version == "0.0.28"
     assert not diff.failed_snippets
     assert not diff.removed_stdlib_symbols
+
+
+def test_shipped_028_to_030_pack_diff_is_clean() -> None:
+    root = Path(__file__).resolve().parents[1]
+    p28 = load_pack(root / "packs" / "blood-0.0.28")
+    p30 = load_pack(root / "packs" / "blood-0.0.30")
+    diff = diff_packs(p28, p30)
+    assert diff.from_version == "0.0.28"
+    assert diff.to_version == "0.0.30"
+    assert not diff.failed_snippets
+    assert "std.Vec.sorted_by_key" in diff.added_stdlib_symbols
+    assert "std.url.QueryParams" in diff.added_stdlib_symbols
+    assert "std.rt.hot_slot_claim" in diff.removed_stdlib_symbols

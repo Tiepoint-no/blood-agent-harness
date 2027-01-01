@@ -121,7 +121,8 @@ _INFRA_ERR_RE = re.compile(
     r"executable not found|blood_not_found|could not start clang|lld-link|"
     r"command timed out|no such file or directory: ['\"]?blood|"
     r"(?:blood|error):\s+toolchain\s+\S+\s+is not installed|"
-    r"run\s+[`'\"]?blood toolchain install",
+    r"run\s+[`'\"]?blood toolchain install|"
+    r"older than the minimum allowed checkout pin",
     re.IGNORECASE,
 )
 

@@ -7,7 +7,7 @@
 
 **Version-adaptive, compiler-in-the-loop agent harness, multi-tier skill pack compiler, and integrity-gated cross-language LLM benchmark suite for the [Blood](https://blood-lang.org/) programming language.**
 
-Blood is moving fast through pre-alpha (`0.0.25` → `0.0.26` → `0.0.27` → `0.0.28` in a single week). Baking a fast-moving language into model weights causes immediate weight rot. `blood-agent-harness` isolates language churn inside **SHA-256-locked, compiler-verified Toolchain Packs**, feeds models honest zero-leakage compiler and test feedback, and measures real accuracy across **Blood, Rust, and Python** with zero third-party runtime dependencies.
+Blood is moving fast through pre-alpha (`0.0.25` → `0.0.26` → `0.0.27` → `0.0.28` → `0.0.30`). Baking a fast-moving language into model weights causes immediate weight rot. `blood-agent-harness` isolates language churn inside **SHA-256-locked, compiler-verified Toolchain Packs**, feeds models honest zero-leakage compiler and test feedback, and measures real accuracy across **Blood, Rust, and Python** with zero third-party runtime dependencies.
 
 ---
 
@@ -55,7 +55,7 @@ Blood has a rapidly growing community toolchain. `blood-agent-harness` credits a
 | [`lw-xiong/blood-anything`](https://github.com/lw-xiong/blood-anything) | Multi-language code porting CLI (`bleed` / `transfuse`) with differential replay. | Complementary porting CLI; inspires our differential cross-language parity in Category D. |
 | [`lestercrafton/blood-cassette`](https://github.com/lestercrafton/blood-cassette) | Deterministic cassette replay and 5-class fault-injection harness written in Blood. | Complementary trace-replay harness. |
 
-**The unique gap `blood-agent-harness` fills:** an open, zero-dependency, reproducible **LLM Coding Evaluation, Zero-Leakage Repair Loop, and Multi-Tier Harness-Ablation Suite** that quantifies `Raw` vs `Skill Pack` vs `Compiler-in-the-Loop Repair`, compares **`Blood` vs `Rust` vs `Python`** on identical specs, and upgrades cleanly across pre-alpha releases (`0.0.25 → 0.0.26 → 0.0.27 → 0.0.28 → ... → 1.0`) without touching model weights.
+**The unique gap `blood-agent-harness` fills:** an open, zero-dependency, reproducible **LLM Coding Evaluation, Zero-Leakage Repair Loop, and Multi-Tier Harness-Ablation Suite** that quantifies `Raw` vs `Skill Pack` vs `Compiler-in-the-Loop Repair`, compares **`Blood` vs `Rust` vs `Python`** on identical specs, and upgrades cleanly across pre-alpha releases (`0.0.25 → 0.0.26 → 0.0.27 → 0.0.28 → 0.0.30 → ... → 1.0`) without touching model weights.
 
 ---
 
@@ -73,10 +73,10 @@ ruff check blood_agent_harness tests scripts
 pytest -q
 
 # 2. Query stdlib signatures offline from a committed Toolchain Pack
-blood-harness lookup --pack packs/blood-0.0.28 --kind map --query 'std.num.*'
+blood-harness lookup --pack packs/blood-0.0.30 --kind map --query 'std.num.*'
 
-# 3. Diff Blood 0.0.27 vs 0.0.28 packs (CLI flags + 7,734 stdlib symbols + snippets)
-blood-harness pack-upgrade --from-pack packs/blood-0.0.27 --to-pack packs/blood-0.0.28
+# 3. Diff Blood 0.0.28 vs 0.0.30 packs (CLI flags + 7,871 stdlib symbols + snippets)
+blood-harness pack-upgrade --from-pack packs/blood-0.0.28 --to-pack packs/blood-0.0.30
 ```
 
 ### Run Live Verification & Model Evaluations
@@ -107,18 +107,18 @@ blood-harness run-eval \
   --trajectories-out results/hard_v1.trajectories.jsonl
 ```
 
-### Build a Pack for a New Blood Release (e.g. `0.0.29`)
+### Build a Pack for a New Blood Release (e.g. `0.0.31`)
 
 ```bash
 blood-harness pack-build \
-  --version 0.0.29 \
+  --version 0.0.31 \
   --probe-compiler \
   --extract-stdlib \
   --verify-snippets \
-  --upstream-skill pack_sources/0.0.29/upstream_skill.md \
-  --pitfalls pack_sources/0.0.29/pitfalls.md \
-  --exemplars pack_sources/0.0.29/exemplars.md \
-  --out packs/blood-0.0.29
+  --upstream-skill pack_sources/0.0.31/upstream_skill.md \
+  --pitfalls pack_sources/0.0.31/pitfalls.md \
+  --exemplars pack_sources/0.0.31/exemplars.md \
+  --out packs/blood-0.0.31
 ```
 
 `pack-build --verify-snippets` compiles every fenced ` ```blood ` code example inside the generated skill cards against the pinned compiler and **fails closed** if any example stops compiling.
@@ -161,8 +161,8 @@ print(outcome.passed, outcome.turns_used, outcome.final_attempt.failure_bucket)
   - String-aware `package.blood` capability ceiling guard (rejects comment bypasses, duplicate keys, toolchain tampering, and disallowed capability widening).
   - Protected-file SHA-256 tamper detection, zero-leakage test repair feedback (`blood_test_feedback` strips hidden test assertion values; `blood_compiler_feedback` quotes only editable source files), and read-only `CompilerLookupTool` (`map`, `show`, `guide`) with flag-injection guards.
   - 4-bucket failure accounting: `format_or_protocol`, `compiler_or_effect_or_cap`, `timeout_or_transport` (including missing compiler/toolchain/linker setup failures), and `logic_or_test_or_verify`.
-- **Layer 2 — Immutable Toolchain Packs (`packs/blood-0.0.25/`, `packs/blood-0.0.26/`, `packs/blood-0.0.27/`, `packs/blood-0.0.28/`):**
-  - Deep-frozen, SHA-256-locked packs with probed CLI flags, 3-tier compiled skill cards (`micro <= 400t`, `compact <= 1200t`, `full <= 3000t`), compiler-extracted `stdlib_index.json` in `0.0.26+` (`7,734` symbols in `0.0.27` / `0.0.28`; `9` curated seed symbols in `0.0.25`), and `diagnostics_map.json`.
+- **Layer 2 — Immutable Toolchain Packs (`packs/blood-0.0.25/`, `packs/blood-0.0.26/`, `packs/blood-0.0.27/`, `packs/blood-0.0.28/`, `packs/blood-0.0.30/`):**
+  - Deep-frozen, SHA-256-locked packs with probed CLI flags, 3-tier compiled skill cards (`micro <= 400t`, `compact <= 1200t`, `full <= 3000t`), compiler-extracted `stdlib_index.json` in `0.0.26+` (`7,871` symbols in `0.0.30`; `7,734` in `0.0.27` / `0.0.28`; `9` curated seed symbols in `0.0.25`), and `diagnostics_map.json`.
 - **Layer 3 — Benchmarks & Generators (`benchmarks/`, `scripts/`):**
   - `benchmarks/suite_v1/`: **30 Blood tasks** across Categories A–D (parsers, effects/capabilities, stateful verification, cross-language parity) + **12 matched Rust and Python companions** (`42` tasks total).
   - `benchmarks/hard_v1/`: **12 harder Blood-only algorithmic tasks** across Categories E–G (Event streams: interval union, sliding peak, nested savepoints, saturating token bucket; Text parsing: quoted CSV, byte-counted frames, expression nesting, bounded postfix; Algorithms: weighted scheduling, minimum toll, edit distance, successor cycles).
