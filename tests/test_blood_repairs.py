@@ -413,6 +413,10 @@ def test_v5_targets_lowercase_vectors_and_interpolation(tmp_path: Path) -> None:
     )
     vec = "a path uses dots: `Vec.new`"
     assert "[]" in diagnose("syntax_error", vec, "let a = Vec::new()")
+    assert "[]" not in diagnose("trait_impl", "missing method", "Vec.new()")
+    field = "missing field `items: buf<u64>` in `std.Vec`"
+    assert "[]" in diagnose("missing_struct_field", field, "let x: Vec<u64> = Vec {}")
+    assert "[]" not in diagnose("missing_struct_field", field.replace("std.", ""), "Vec {}")
     assert "[]" not in diagnose("syntax_error", vec.replace("Vec", "Map"), "Map::new()")
     assert "interpolat" in diagnose("invalid_operator", "found `str`; `str` has no `+`", "a + b")
     assert "interpolat" not in diagnose(

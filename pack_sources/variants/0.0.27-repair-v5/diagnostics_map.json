@@ -52,7 +52,7 @@
   {
     "code": "BLOOD_SYNTAX_VEC",
     "hint": "Start an empty vector with a typed literal, e.g. `let xs: Vec<u64> = []`. For repeated values use `Vec.filled(n, 0)`.",
-    "pattern": "^syntax_error a path uses dots: `Vec\\.new`|\\bVec\\.new\\s*(?:<|\\()|\\[0\\s*;"
+    "pattern": "^syntax_error a path uses dots: `Vec\\.new`|^missing_struct_field missing field `items: buf<[^`]+>` in `std\\.Vec`|\\bVec\\.new\\s*<|\\[0\\s*;"
   },
   {
     "code": "BLOOD_SYNTAX_CLOSURE",
