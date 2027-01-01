@@ -408,6 +408,8 @@ def test_v5_targets_lowercase_vectors_and_interpolation(tmp_path: Path) -> None:
         "dot_call", method.replace("str", "Item"), "x.to_ascii_lowercase()"
     )
     assert lower not in diagnose("type_mismatch", wrong_type, "emit(s)")
+    mixed = diagnose("type_mismatch", wrong_type, "take(s, std.text.ascii_lower(b))")
+    assert not mixed or ("If the marked string" in mixed and "for byte arguments" in mixed)
     assert lower not in diagnose(
         "type_mismatch", "expected `u8`, found `u64`", "std.text.ascii_lower(n)"
     )

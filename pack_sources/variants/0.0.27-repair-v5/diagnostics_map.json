@@ -12,7 +12,7 @@
   {
     "code": "BLOOD_ASCII_LOWER_STR",
     "pattern": "^(?:dot_call no method `\\.to_ascii_lowercase` on `str`|unbound_name std\\.text\\.to_ascii_lowercase\\b|type_mismatch expected `u8`, found `str`.*\\bstd\\.text\\.ascii_lower\\s*\\()",
-    "hint": "For a string use `std.text.ascii_lower_str(s)`. The helper `std.text.ascii_lower(b)` takes one byte."
+    "hint": "If the marked string needs ASCII lowercasing, use `std.text.ascii_lower_str(s)`. Keep `std.text.ascii_lower(b)` for byte arguments."
   },
   {
     "code": "BLOOD_INTERPOLATE",
