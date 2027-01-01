@@ -188,6 +188,17 @@ def test_diagnostics_strip_telemetry_dedup_lint_and_detect_infra_errors() -> Non
         )
         is True
     )
+    assert (
+        is_infrastructure_failure(
+            2,
+            "",
+            (
+                "blood: ./package.blood pins Blood 0.0.26, "
+                "which is older than the minimum allowed checkout pin 0.0.30"
+            ),
+        )
+        is True
+    )
     assert is_infrastructure_failure(1, "", "a.blood:2:1: error: unknown field toolchain") is False
     assert is_infrastructure_failure(1, "", "a.blood:2:1: error: type mismatch") is False
 

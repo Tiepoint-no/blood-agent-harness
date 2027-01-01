@@ -133,7 +133,13 @@ def test_refuse_mutable_image_and_sandbox_timeout(monkeypatch, tmp_path):
     with pytest.raises(SandboxError):
         OfflineDocker("sha256:" + "a" * 64)(["cargo", "test"], tmp_path, {}, 30)
     cmd = proc.call_args.args[0]
-    assert {"--network=none", "--read-only", "--cap-drop=ALL", "--user=65534:65534"} <= set(cmd)
+    assert {
+        "--network=none",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--user=65534:65534",
+        "--env=BLOOD_TOOLCHAIN=local",
+    } <= set(cmd)
 
 
 @pytest.mark.parametrize("status", [429, 503])

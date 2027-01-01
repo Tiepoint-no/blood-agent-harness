@@ -54,6 +54,7 @@ class OfflineDocker:
             "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=384m",
             "--env=HOME=/tmp",
             "--env=BLOOD_CACHE_DIR=/tmp/cache",
+            "--env=BLOOD_TOOLCHAIN=local",
             "--env=BLOOD_TOOLCHAIN_AUTO=0",
             "--env=BLOOD_OFFLINE=1",
             "--env=CARGO_NET_OFFLINE=true",
