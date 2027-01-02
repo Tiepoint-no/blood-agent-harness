@@ -79,6 +79,30 @@ supported. The harness copies raw blobs without checkout filters and omits
 `.blood-cache`. Untracked files and unstaged fixes cannot affect the copy.
 Resolve index conflicts first and unset any alternate `GIT_INDEX_FILE`.
 
+### Run from a pre-commit hook
+
+For a trusted repository, call the helper from your existing pre-commit hook
+at the repository root. Replace `pkg` and the two absolute paths below.
+Keep any other checks in the hook and propagate failures.
+
+```sh
+if git diff --cached --quiet --no-ext-diff --no-renames -- pkg; then
+    :
+else
+    status=$?
+    [ "$status" -eq 1 ] || exit "$status"
+    BLOOD_TOOLCHAINS=/path/to/versions \
+      /path/to/harness/scripts/verify-change.sh --staged pkg HEAD || exit $?
+fi
+```
+
+Stage files with `git add` and run a plain `git commit`. The package must
+already exist at HEAD. The harness accepts the default index path exported
+by Git, including in linked worktrees. It refuses temporary indexes such
+as those used by path-limited commits. No hook is installed automatically.
+
+### Run from the package directory
+
 You can also run the script from your package directory. The default pack
 directory belongs to the harness checkout. Explicit paths are relative to
 the directory where you run the command.
