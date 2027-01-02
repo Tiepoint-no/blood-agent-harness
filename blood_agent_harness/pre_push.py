@@ -13,8 +13,10 @@ from collections.abc import Iterable
 def branch_tips(records: Iterable[str]) -> list[str]:
     tips = {}
     for record in records:
-        fields = record.split()
-        if len(fields) != 4:
+        # Only the last three ASCII spaces delimit fixed fields. Git may
+        # preserve a source expression with spaces, or Unicode in a ref.
+        fields = record.removesuffix("\n").rsplit(" ", 3)
+        if len(fields) != 4 or not all(fields):
             raise ValueError("invalid Git pre-push record")
         _, oid, destination, remote_oid = fields
         if not all(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", s) for s in (oid, remote_oid)):

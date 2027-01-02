@@ -94,3 +94,12 @@ def test_real_push_blocks_other_branch_before_remote_update(tmp_path, repo):
     assert result.returncode != 0
     assert (tmp_path / "observed").read_text().split() == [candidate, base]
     assert not subprocess.check_output(["git", "for-each-ref"], cwd=remote)
+
+
+def test_revision_expressions_and_nonbreaking_spaces(tmp_path, repo):
+    base, candidate, _ = repo
+    for source in ("HEAD^{/fix a regression}", "refs/heads/feature\u00a0one"):
+        record = f"{source} {candidate} refs/heads/topic\u00a0one {'0' * 40}\n"
+        result = check(tmp_path, record)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == f"{candidate} {base}"
