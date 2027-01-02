@@ -189,6 +189,7 @@ class VerificationStageResult:
     stderr_excerpt: str = ""
     is_infra_failure: bool = False
     vm_tests: dict[str, int | None] | None = None
+    native_tests: dict[str, int | None] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -203,6 +204,7 @@ class VerificationStageResult:
             "stderr_excerpt": self.stderr_excerpt,
             "is_infra_failure": self.is_infra_failure,
             **({"vm_tests": self.vm_tests} if self.vm_tests is not None else {}),
+            **({"native_tests": self.native_tests} if self.native_tests is not None else {}),
         }
 
 

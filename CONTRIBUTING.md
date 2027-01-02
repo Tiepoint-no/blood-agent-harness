@@ -128,3 +128,19 @@ The JSON stage records `vm_tests.minimum` and `vm_tests.passed` (null if
 unreadable). A count failure returns 1 even when the compiler exit code was 0.
 The default behavior is unchanged. This check detects a drop in test count.
 It cannot detect a replaced test or a weakened assertion.
+
+### Check native tests separately
+
+For trusted code, use `--native --min-native-tests 9` to require nine passes
+in the full native suite, including tests excluded from the VM. The same
+summary rules apply independently to each engine. Inspect `native_tests`
+on the native stage. The minimum alone returns a setup error so that an
+environment variable cannot enable native execution.
+
+```sh
+BLOOD_MIN_VM_TESTS=8 BLOOD_MIN_NATIVE_TESTS=9 \
+  scripts/verify-change.sh --native /path/to/project/pkg HEAD
+```
+
+A disposable working copy does not sandbox native code. Run this only on a
+trusted project with a trusted compiler.

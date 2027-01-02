@@ -201,13 +201,13 @@ def detect_tampered_files(workspace: Path, baseline_hashes: dict[str, str]) -> t
     return tuple(tampered)
 
 
-_VM_SUMMARY = re.compile(
+_TEST_SUMMARY = re.compile(
     r"ok listed=[0-9]+ picked=([0-9]{1,12}) executed=([0-9]{1,12}) "
     r"passed=([0-9]{1,12}) failed=0 skipped=0 refused=0"
 )
 
 
-def _vm_pass_count(stdout: str, stderr: str) -> int | None:
+def _test_pass_count(stdout: str, stderr: str) -> int | None:
     """Read one complete Blood summary before diagnostic output is truncated."""
     summaries = [
         line.strip()
@@ -215,7 +215,7 @@ def _vm_pass_count(stdout: str, stderr: str) -> int | None:
         for line in stream.splitlines()
         if line.strip().startswith("ok listed=")
     ]
-    if len(summaries) != 1 or not (match := _VM_SUMMARY.fullmatch(summaries[0])):
+    if len(summaries) != 1 or not (match := _TEST_SUMMARY.fullmatch(summaries[0])):
         return None
     picked, executed, passed = map(int, match.groups())
     return passed if picked == executed == passed else None
@@ -234,13 +234,20 @@ class BloodVerificationRunner:
         stage_timeout_s: float = 30.0,
         runner: CommandRunner = default_command_runner,
         min_vm_tests: int | None = None,
+        min_native_tests: int | None = None,
     ) -> None:
         if min_vm_tests is not None:
             if min_vm_tests < 1:
                 raise ValueError("--min-vm-tests must be positive")
             if not pack.capabilities.has_vm_test:
                 raise ValueError("--min-vm-tests requires a pack with VM test support")
+        if min_native_tests is not None:
+            if min_native_tests < 1:
+                raise ValueError("--min-native-tests must be positive")
+            if not pack.capabilities.has_native_test:
+                raise ValueError("--min-native-tests requires a pack with native test support")
         self.min_vm_tests = min_vm_tests
+        self.min_native_tests = min_native_tests
         self.pack = pack
         self.blood_bin = blood_bin
         self.preflight_bin = preflight_bin
@@ -276,15 +283,17 @@ class BloodVerificationRunner:
                 workspace=workspace,
                 diagnostics_map=self.pack.diagnostics_map,
             )
-        vm_tests = None
-        if stage == "vm_test" and self.min_vm_tests is not None and rc == 0:
-            count = _vm_pass_count(out, err)
-            vm_tests = {"minimum": self.min_vm_tests, "passed": count}
-            if count is None or count < self.min_vm_tests:
+        minimum = {"vm_test": self.min_vm_tests, "native_test": self.min_native_tests}.get(stage)
+        counts = None
+        if minimum is not None and rc == 0:
+            engine = "VM" if stage == "vm_test" else "native"
+            count = _test_pass_count(out, err)
+            counts = {"minimum": minimum, "passed": count}
+            if count is None or count < minimum:
                 message = (
-                    "Missing or inconsistent Blood VM test summary"
+                    f"Missing or inconsistent Blood {engine} test summary"
                     if count is None
-                    else f"Only {count} VM tests passed, expected at least {self.min_vm_tests}"
+                    else f"Only {count} {engine} tests passed, expected at least {minimum}"
                 )
                 diags = (
                     Diagnostic(
@@ -292,9 +301,9 @@ class BloodVerificationRunner:
                         line=0,
                         column=0,
                         severity="error",
-                        code="HARNESS_VM_TEST_COUNT",
+                        code=f"HARNESS_{engine.upper()}_TEST_COUNT",
                         message=message,
-                        hint="Check test discovery and the compiler's VM test summary.",
+                        hint=f"Check test discovery and the compiler's {engine} test summary.",
                     ),
                 )
         excerpt = (err or out).strip()[:400]
@@ -302,7 +311,8 @@ class BloodVerificationRunner:
             stage=stage,
             command=tuple(cmd),
             passed=(rc == 0 and not diags),
-            vm_tests=vm_tests,
+            vm_tests=counts if stage == "vm_test" else None,
+            native_tests=counts if stage == "native_test" else None,
             skipped=False,
             timed_out=timed_out,
             exit_code=rc,
@@ -431,6 +441,8 @@ class BloodVerificationRunner:
         run_verify: bool = False,
     ) -> VerificationReport:
         """Execute protected-file lock, capability ceiling guard, and the 4-stage Blood ladder."""
+        if self.min_native_tests is not None and not run_native:
+            raise ValueError("--min-native-tests requires --native")
         t_start = time.perf_counter()
         stages: list[VerificationStageResult] = []
         all_diags: list[Diagnostic] = []
