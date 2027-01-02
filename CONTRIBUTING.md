@@ -64,6 +64,23 @@ metadata and `.blood-cache`. Symlinks are preserved. A temporary copy is not
 a sandbox. Only run trusted code. The JSON field `base_commit` identifies the
 baseline, not the contents of your local edits.
 
+To check a committed PR independently of staged, unstaged and untracked
+files, resolve the candidate and base in the project checkout first.
+
+```sh
+head=$(git rev-parse --verify HEAD) || exit 2
+base=$(git merge-base origin/main "$head") || exit 2
+BLOOD_TOOLCHAINS=/path/to/versions /path/to/harness/scripts/verify-change.sh \
+  --git-head "$head" pkg "$base"
+```
+
+The equivalent CLI options are `verify --git-head REV --git-base BASE`.
+The harness reads the candidate package directly from local Git objects.
+The JSON report records `head_commit`, the package subtree `head_tree` and
+`base_commit`. Choose either `--staged` or `--git-head`. Both modes require
+a local package directory and regular files. Neither checks out a revision.
+Refresh the base ref separately when needed.
+
 Before committing a partially staged change, check the index from your shell.
 
 ```sh
