@@ -122,9 +122,6 @@ def _cmd_pack_upgrade(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 
 def _copy_staged_package(workspace: Path, dest: Path, timeout: float) -> str:
     """Materialize one Git index tree as raw blobs, without checkout filters."""
-    if os.environ.get("GIT_INDEX_FILE"):
-        raise ValueError("--staged requires the worktree's default Git index")
-
     def read(*args: str) -> bytes:
         try:
             result = subprocess.run(
@@ -136,6 +133,15 @@ def _copy_staged_package(workspace: Path, dest: Path, timeout: float) -> str:
         if result.returncode:
             raise ValueError(result.stderr.decode(errors="replace").strip() or "Git index error")
         return result.stdout
+
+    # Git exports GIT_INDEX_FILE even for ordinary pre-commit hooks. Query
+    # the package worktree without that override before trusting the path.
+    index = os.environ.get("GIT_INDEX_FILE")
+    if index:
+        default = read("rev-parse", "--path-format=absolute", "--git-path", "index")
+        expected = Path(os.fsdecode(default.removesuffix(b"\n")))
+        if Path(index).resolve() != expected.resolve():
+            raise ValueError("--staged requires the worktree's default Git index")
 
     prefix = os.fsdecode(read("rev-parse", "--show-prefix").removesuffix(b"\n"))
     tree = read("write-tree", f"--prefix={prefix}").strip().decode("ascii")

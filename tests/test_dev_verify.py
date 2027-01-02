@@ -410,3 +410,52 @@ def test_staged_package_only(project, tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "other-index"))
     status, report = verify()
     assert status == 2 and "default Git index" in report["error"]
+
+
+def test_staged_verification_in_git_commit(project, tmp_path, monkeypatch):
+    import shlex
+    import subprocess
+
+    def git(*args, check=True):
+        return subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=t@example.org",
+             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=hooks", *args],
+            cwd=tmp_path, check=check, capture_output=True, text=True,
+        )
+
+    git("init", "-q")
+    git("add", "demo/package.blood")
+    git("commit", "-qm", "base")
+    hook = tmp_path / "hooks/pre-commit"
+    hook.parent.mkdir()
+    command = shlex.join([
+        str(PACK.parents[1] / "scripts/verify-change.sh"), "--staged", "demo", "HEAD", str(PACK),
+    ])
+    hook.write_text(f"#!/bin/sh\nexec {command} >report.json\n")
+    hook.chmod(0o755)
+    monkeypatch.setenv("BLOOD_BIN", project[-1])
+    for key in ("BLOOD_TOOLCHAINS", "BLOOD_MIN_VM_TESTS", "BLOOD_MIN_NATIVE_TESTS"):
+        monkeypatch.delenv(key, raising=False)
+
+    manifest = tmp_path / "demo/package.blood"
+    manifest.write_text(PACKAGE.replace("[]", "[.Fs]"))
+    git("add", "demo/package.blood")
+    manifest.write_text(PACKAGE)
+    result = git("commit", "-qm", "broken", check=False)
+    assert result.returncode != 0
+    report = tmp_path / "report.json"
+    assert json.loads(report.read_text())["failed_stage"] == "capability_guard"
+    git("add", "demo/package.blood")
+    (tmp_path / "demo/edit.blood").write_text("namespace demo\n")
+    git("add", "demo/edit.blood")
+    git("commit", "-qm", "valid")
+    assert json.loads(report.read_text())["staged_tree"] == git(
+        "rev-parse", "HEAD:demo"
+    ).stdout.strip()
+
+    # A path-limited commit uses a temporary index. Never check the regular
+    # index and claim that the temporary one passed.
+    (tmp_path / "demo/edit.blood").write_text("namespace changed\n")
+    result = git("commit", "-qm", "partial", "--only", "demo/edit.blood", check=False)
+    assert result.returncode != 0
+    assert "default Git index" in json.loads(report.read_text())["error"]
