@@ -72,9 +72,11 @@ def test_stop_before_checks(project, tmp_path, change, capsys):
     assert not log.exists() or log.read_text().splitlines() == ["--version"]
 
 
-def test_git_change_workflow(project, tmp_path):
+def test_git_change_workflow(project, tmp_path, monkeypatch):
     import os
     import subprocess
+
+    monkeypatch.delenv("BLOOD_TOOLCHAINS", raising=False)
 
     def git(*args):
         subprocess.run(["git", *args], cwd=tmp_path, check=True)
@@ -103,8 +105,88 @@ def test_git_change_workflow(project, tmp_path):
         )
 
     assert verify("HEAD").returncode == 0
+    # Keep a reachable local promisor so accidental lazy fetching would succeed.
+    git("config", "uploadpack.allowFilter", "true")
+    clone = tmp_path / "partial"
+    git("clone", "--no-checkout", "--filter=blob:none", tmp_path.as_uri(), str(clone))
+    (clone / "demo").mkdir()
+    (clone / "demo/package.blood").write_text(PACKAGE)
+    missing = subprocess.run(
+        ["sh", "scripts/verify-change.sh", str(clone / "demo"), "HEAD", str(PACK)],
+        cwd=PACK.parents[1],
+        env={**os.environ, "BLOOD_BIN": project[-1]},
+        capture_output=True,
+    )
+    assert missing.returncode == 2
     assert verify("missing-ref").returncode == 2
+    tools = tmp_path / "versions" / "v0.0.30"
+    tools.mkdir(parents=True)
+    (tools / "blood").symlink_to(project[-1])
+    env = {**os.environ, "BLOOD_TOOLCHAINS": str(tools.parent)}
+    env.pop("BLOOD_BIN", None)
+    cmd = ["sh", "scripts/verify-change.sh", str(tmp_path / "demo"), "HEAD"]
+    result = subprocess.run(cmd, cwd=PACK.parents[1], env=env, capture_output=True)
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["toolchain"]["baseline"] == "0.0.30"
+    env["BLOOD_BIN"] = project[-1]
+    assert subprocess.run(cmd, cwd=PACK.parents[1], env=env).returncode == 2
     (tmp_path / "demo/package.blood").write_text(PACKAGE.replace("[]", "[.Fs]"))
     result = verify("HEAD")
     assert result.returncode == 1
     assert json.loads(result.stdout)["failed_stage"] == "capability_guard"
+
+
+@pytest.fixture
+def auto(project, tmp_path):
+    tools = tmp_path / "compiler versions" / "v0.0.30"
+    tools.mkdir(parents=True)
+    (tmp_path / "blood").rename(tools / "blood")
+    return [
+        "verify",
+        "--workspace",
+        str(tmp_path / "demo"),
+        "--baseline-package",
+        str(tmp_path / "base"),
+        "--packs-dir",
+        str(PACK.parent),
+        "--toolchains-dir",
+        str(tools.parent),
+    ]
+
+
+def test_select_from_base(auto, capsys):
+    assert main([*auto, "--native"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["toolchain"]["compiler"] == data["toolchain"]["pack"] == "0.0.30"
+    assert data["stages"][-1]["stage"] == "native_test"
+
+
+@pytest.mark.parametrize("reason", ["changed", "bad-pin", "absent-pack", "absent-bin", "wrong-bin"])
+def test_selection_stops_without_fallback(auto, tmp_path, capsys, reason):
+    candidate = tmp_path / "demo/package.blood"
+    compiler = Path(auto[-1]) / "v0.0.30/blood"
+    if reason == "changed":
+        candidate.write_text(PACKAGE.replace("0.0.30", "0.0.28"))
+    elif reason == "bad-pin":
+        for path in (tmp_path / "base", candidate):
+            path.write_text(PACKAGE.replace("0.0.30", "../0.0.30"))
+    elif reason == "absent-pack":
+        auto[6] = str(tmp_path / "absent")
+    elif reason == "absent-bin":
+        compiler.unlink()
+    else:
+        compiler.write_text(compiler.read_text().replace("0.0.30", "0.0.28"))
+    assert main(auto) == 2
+    data = json.loads(capsys.readouterr().out)
+    assert data["failed_stage"] == "setup" and not data["stages"]
+    log = compiler.with_suffix(".log")
+    if reason == "wrong-bin":
+        assert log.read_text().splitlines() == ["--version"]
+    else:
+        assert not log.exists()
+
+
+def test_no_implicit_working_baseline(auto, capsys):
+    del auto[3:5]
+    assert main(auto) == 2
+    assert "--baseline-package" in json.loads(capsys.readouterr().out)["error"]
