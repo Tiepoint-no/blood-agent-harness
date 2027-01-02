@@ -40,3 +40,31 @@ pytest -q
 ```
 
 Keep modules small, immutable, and free of non-stdlib runtime dependencies in `blood_agent_harness/`.
+
+## Check an existing Blood package before a PR
+
+From a trusted harness checkout with Python 3.11+ and Git, point the script at
+a package directory in a Git worktree. Use a reviewed base commit containing
+that package and a matching compiler and pack. Run only trusted packages or
+use an isolated runner. The harness executes package tests.
+
+```sh
+BLOOD_BIN=/path/to/blood scripts/verify-change.sh /path/to/project/pkg HEAD packs/blood-0.0.30
+```
+
+Use HEAD for uncommitted edits. For a branch or CI job, fetch the base revision
+and replace HEAD with the merge-base SHA. The script compares the entire working
+package, including unstaged changes, against the committed manifest. It runs
+without a model and never checks out the base. Missing history stops the check.
+
+The script combines two optional flags on `blood-harness verify`.
+
+- `--baseline-package FILE` checks the toolchain pin and capability ceiling against
+  a separate manifest. An explicit `--allowed-caps` replaces that ceiling.
+- `--strict-toolchain` requires the package pin, loaded pack and compiler version
+  to agree before running stages. JSON includes the versions and pack digest.
+  Version matching does not authenticate compiler binaries.
+
+Exit 0 means the configured stages passed, 1 means verification failed and 2
+indicates a setup error. Inspect stderr for Git failures. Review intentional
+toolchain upgrades separately. Keep native tests and project-specific checks.

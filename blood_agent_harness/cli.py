@@ -5,19 +5,23 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from .benchmark import load_tasks, summarize_attempts, verify_task_integrity
+from .capabilities import parse_package_blood_file
 from .diagnostics import load_diagnostics_map
 from .models import CliCapabilities
 from .pack import (
     atomic_write_text,
     build_pack,
+    default_command_runner,
     extract_stdlib_from_compiler,
     load_pack,
+    offline_blood_env,
     probe_compiler,
     sha256_file,
     upgrade_dry_run,
@@ -116,10 +120,44 @@ def _cmd_pack_upgrade(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 
 
 def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
-    pack = load_pack(Path(args.pack))
     workspace = Path(args.workspace)
     pkg_path = workspace / "package.blood"
-    baseline_pkg = pkg_path.read_text(encoding="utf-8") if pkg_path.is_file() else None
+    identity: dict[str, str] = {}
+    try:
+        pack = load_pack(Path(args.pack))
+        baseline_pkg = None
+        if args.baseline_package is not None:
+            base = Path(args.baseline_package)
+            if base.samefile(pkg_path):
+                raise ValueError("baseline must be independent of the working package.blood")
+            baseline_pkg = base.read_text(encoding="utf-8")
+        elif pkg_path.is_file():
+            baseline_pkg = pkg_path.read_text(encoding="utf-8")
+
+        if args.strict_toolchain:
+            pin = parse_package_blood_file(pkg_path).toolchain
+            identity.update(package=pin, pack=pack.blood_version, pack_sha256=pack.pack_sha256)
+            if pin != pack.blood_version or pin != pack.capabilities.semver:
+                raise ValueError("package toolchain does not match the pack")
+            # Resolve once so probing and stages use the same path across working directories.
+            binary = shutil.which(args.blood_bin)
+            if not binary:
+                raise ValueError(f"Blood compiler unavailable: {args.blood_bin}")
+            args.blood_bin = os.path.abspath(binary)
+            rc, out, err = default_command_runner(
+                [args.blood_bin, "--version"], workspace, offline_blood_env(), args.timeout_s
+            )
+            match = re.match(r"blood\s+(\S+)", (out or err).strip())
+            if rc or not match:
+                raise ValueError("could not verify blood --version")
+            identity["compiler"] = match[1]
+            if match[1] != pin:
+                raise ValueError("installed compiler does not match the package toolchain")
+    except (OSError, ValueError) as exc:
+        return 2, {
+            "passed": False, "failed_stage": "setup", "stages": [],
+            "error": str(exc), "toolchain": identity,
+        }
     allowed_caps = tuple(args.allowed_caps) if args.allowed_caps is not None else None
     verifier = BloodVerificationRunner(
         pack,
@@ -135,7 +173,10 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         run_native=args.native,
         run_verify=args.verify,
     )
-    return (0 if report.passed else 1), report.to_dict()
+    result = report.to_dict()
+    if args.strict_toolchain:
+        result["toolchain"] = identity
+    return (0 if report.passed else 1), result
 
 
 def _cmd_check_tasks(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
@@ -273,6 +314,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver = sub.add_parser("verify", help="Run the 4-stage Blood verification ladder.")
     p_ver.add_argument("--pack", required=True)
     p_ver.add_argument("--workspace", required=True)
+    p_ver.add_argument(
+        "--baseline-package", help="Compare caps and pin with a separate package.blood"
+    )
+    p_ver.add_argument(
+        "--strict-toolchain", action="store_true",
+        help="Require matching package, pack and compiler versions",
+    )
     p_ver.add_argument("--allowed-caps", nargs="*", default=None)
     p_ver.add_argument("--native", action="store_true")
     p_ver.add_argument("--verify", action="store_true")
