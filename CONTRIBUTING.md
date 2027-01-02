@@ -92,9 +92,14 @@ else
     status=$?
     [ "$status" -eq 1 ] || exit "$status"
     BLOOD_TOOLCHAINS=/path/to/versions \
-      /path/to/harness/scripts/verify-change.sh --staged pkg HEAD || exit $?
+      /path/to/harness/scripts/verify-change.sh --staged --summary pkg HEAD || exit $?
 fi
 ```
+
+The optional `--summary` flag prints the staged tree prefix, any enforced
+test counts on success, or the failed stage and first error on failure.
+It keeps the exit status and limits each diagnostic line to 200 characters.
+For full JSON, omit `--summary`. The same flag works on `blood-harness verify`.
 
 Stage files with `git add` and run a plain `git commit`. The package must
 already exist at HEAD. The harness accepts the default index path exported

@@ -435,6 +435,9 @@ def build_parser() -> argparse.ArgumentParser:
     packs.add_argument("--packs-dir", help="Select blood-VERSION from the baseline pin")
     p_ver.add_argument("--workspace", required=True)
     p_ver.add_argument(
+        "--summary", action="store_true", help="Print a short terminal report instead of JSON"
+    )
+    p_ver.add_argument(
         "--staged", action="store_true", help="Verify indexed package files with --git-base"
     )
     baseline = p_ver.add_mutually_exclusive_group()
@@ -518,6 +521,42 @@ def _cmd_lookup(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     return 0, {"kind": args.kind, "query": args.query, "result": text}
 
 
+def _verification_summary(report: dict[str, Any]) -> str:
+    """Keep terminal output bounded, including compiler and Git messages."""
+    def line(text: str) -> str:
+        clean = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+        return clean if len(clean) <= 200 else clean[:197] + "..."
+
+    tree = report.get("staged_tree")
+    label = f"Blood staged {tree[:12]}" if tree else "Blood"
+    if report["passed"]:
+        counts = [
+            f"{stage[key]['passed']} {engine}"
+            for stage in report["stages"]
+            for key, engine in (("vm_tests", "VM"), ("native_tests", "native"))
+            if key in stage
+        ]
+        return f"{label} passed" + (" (" + ", ".join(counts) + ")" if counts else "")
+
+    stage = report["failed_stage"]
+    lines = [f"{label} failed at {stage}"]
+    diagnostics = report.get("diagnostics", [])
+    if diagnostics:
+        diag = next((d for d in diagnostics if d["severity"] == "error"), diagnostics[0])
+        location = f"{diag['file']}:{diag['line']} " if diag["line"] else ""
+        if not location and diag["code"] == "TEST_FAILED" and diag["file"] != "<test>":
+            location = f"{diag['file']} "
+        lines.append(line(f"{location}{diag['code']} {diag['message']}"))
+        if diag.get("hint"):
+            lines.append(line(diag["hint"]))
+    elif report.get("error"):
+        lines.append(line(report["error"]))
+    elif report["stages"]:
+        last = report["stages"][-1]
+        lines.append(line(last["stderr_excerpt"] or f"Process exited {last['exit_code']}"))
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -530,7 +569,10 @@ def main(argv: list[str] | None = None) -> int:
         "run-eval": _cmd_run_eval,
     }
     exit_code, result = handlers[args.command](args)
-    print(json.dumps(result, indent=2, sort_keys=True))
+    if args.command == "verify" and args.summary:
+        print(_verification_summary(result))
+    else:
+        print(json.dumps(result, indent=2, sort_keys=True))
     return exit_code
 
 

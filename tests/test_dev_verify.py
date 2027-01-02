@@ -395,6 +395,12 @@ def test_staged_package_only(project, tmp_path, monkeypatch):
     status, report = verify()
     assert status == 0
     assert report["staged_tree"] == tree
+    summary = subprocess.run(
+        [str(PACK.parents[1] / "scripts/verify-change.sh"), "--staged", "--native",
+         "--summary", str(package), "HEAD", str(PACK)],
+        env={**os.environ, "BLOOD_BIN": project[-1]}, capture_output=True, text=True, check=True,
+    )
+    assert summary.stdout.strip() == f"Blood staged {tree[:12]} passed"
     assert report["stages"][-1]["stage"] == "native_test"
     assert source.read_text() == "unstaged"
     assert git("write-tree", "--prefix=demo/") == tree
@@ -459,3 +465,50 @@ def test_staged_verification_in_git_commit(project, tmp_path, monkeypatch):
     result = git("commit", "-qm", "partial", "--only", "demo/edit.blood", check=False)
     assert result.returncode != 0
     assert "default Git index" in json.loads(report.read_text())["error"]
+
+
+def test_summary_preserves_status_and_counts(project, capsys):
+    with Path(project[-1]).open("a") as script:
+        script.write(
+            'case "$*" in\n'
+            f"""*"--engine vm"*) echo '{vm_summary(8)}' ;;\n"""
+            f"""*"--engine native"*) echo '{vm_summary(9)}' ;; esac\n"""
+        )
+    args = [*project, "--summary", "--native", "--min-vm-tests", "8", "--min-native-tests"]
+    assert main([*args, "9"]) == 0
+    output = capsys.readouterr().out
+    assert "8 VM" in output and "9 native" in output
+    assert main([*args, "10"]) == 1
+    output = capsys.readouterr().out
+    assert "native_test" in output and "Only 9 native tests passed" in output
+    assert "HARNESS_NATIVE_TEST_COUNT" in output
+    assert "command" not in output
+    assert main([*args, "0"]) == 2
+    output = capsys.readouterr().out
+    assert "setup" in output and "--min-native-tests must be positive" in output
+
+
+def test_summary_bounds_terminal_output(project, capsys):
+    with Path(project[-1]).open("a") as script:
+        script.write(
+            'if [ "$1" != --version ]; then\n'
+            """printf 'bad\\033[31m input %s' '""" + "x" * 800 + """' >&2\nexit 7\nfi\n"""
+        )
+    assert main([*project, "--summary"]) == 1
+    output = capsys.readouterr().out
+    assert "check" in output and "bad" in output
+    assert "\x1b" not in output
+    assert len(output) < 500
+
+
+@pytest.mark.parametrize("name", ["probe.t1", "clock.reference 0 ticks"])
+def test_summary_names_failed_test_without_source_line(project, capsys, name):
+    with Path(project[-1]).open("a") as script:
+        script.write(
+            'case "$*" in *"--engine vm"*)\n'
+            f"echo '{name} (depth 0, Direct) vm' >&2\n"
+            "echo '  fail cases=1: assertion_failed: 1 != 2' >&2\n"
+            "exit 1 ;; esac\n"
+        )
+    assert main([*project, "--summary"]) == 1
+    assert f"{name} TEST_FAILED assertion_failed: 1 != 2" in capsys.readouterr().out

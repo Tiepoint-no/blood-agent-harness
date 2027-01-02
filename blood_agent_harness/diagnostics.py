@@ -140,7 +140,7 @@ _QUERY_V2_AT_LOC_RE = re.compile(
 _QUERY_V2_ARROW_LOC_RE = re.compile(r"^\s*-->\s*(?P<file>[^\s:]+):(?P<line>\d+):(?P<col>\d+)\s*$")
 _QUERY_V2_SNIPPET_RE = re.compile(r"^\s*\d+\s*\|\s*(?P<src>.+)$")
 _BLOOD_TEST_HEADER_RE = re.compile(
-    r"^(?P<test>[A-Za-z_][A-Za-z0-9_.-]*)\s+\(depth\s+\d+,[^)]+\)\s+(?:vm|native)\b"
+    r"^(?P<test>[A-Za-z_].*?)[ \t]\(depth\s+\d+,[^)]+\)\s+(?:vm|native)\b"
 )
 _BLOOD_TEST_FAIL_RE = re.compile(r"^\s+(?:fail(?:\s+cases=\d+)?|refused):\s*(?P<reason>.+)$")
 
