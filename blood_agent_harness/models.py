@@ -269,12 +269,15 @@ class TrajectoryRecord:
     diagnostics: tuple[Diagnostic, ...]
     passed: bool
     latency_ms: float
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    finish_reason: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "candidate_files", freeze_value(dict(self.candidate_files)))
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "task_id": self.task_id,
             "blood_version": self.blood_version,
             "pack_sha256": self.pack_sha256,
@@ -286,6 +289,13 @@ class TrajectoryRecord:
             "passed": self.passed,
             "latency_ms": round(self.latency_ms, 3),
         }
+        if self.prompt_tokens is not None:
+            out["prompt_tokens"] = self.prompt_tokens
+        if self.completion_tokens is not None:
+            out["completion_tokens"] = self.completion_tokens
+        if self.finish_reason is not None:
+            out["finish_reason"] = self.finish_reason
+        return out
 
 
 @dataclass(frozen=True)

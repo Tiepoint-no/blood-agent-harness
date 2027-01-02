@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import math
 import re
 import tempfile
 import time
@@ -74,6 +75,20 @@ class ModelClient(Protocol):
         """Return assistant text response for the given chat message sequence."""
 
 
+def _nonneg_int(value: Any) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def _client_turn_usage(client: Any) -> tuple[int | None, int | None, str | None]:
+    raw = getattr(client, "last_usage", None)
+    if not isinstance(raw, dict):
+        return None, None, None
+    pt = _nonneg_int(raw.get("prompt_tokens"))
+    ct = _nonneg_int(raw.get("completion_tokens"))
+    fr = raw.get("finish_reason")
+    return pt, ct, (fr if isinstance(fr, str) and fr else None)
+
+
 class OpenAICompatibleClient:
     """Zero-dependency OpenAI-compatible HTTP client using Python stdlib."""
 
@@ -88,15 +103,24 @@ class OpenAICompatibleClient:
         max_tokens: int = 4096,
         extra_headers: dict[str, str] | None = None,
     ) -> None:
+        if type(max_tokens) is not int or max_tokens < 1:
+            raise ValueError(f"max_tokens must be a positive integer, got {max_tokens!r}")
+        if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
+            raise ValueError(f"temperature must be a finite number in [0, 2], got {temperature!r}")
+        temp = float(temperature)
+        if not math.isfinite(temp) or not 0.0 <= temp <= 2.0:
+            raise ValueError(f"temperature must be a finite number in [0, 2], got {temperature!r}")
         self.base_url = base_url.rstrip("/")
         self.model_name = model_name
         self.api_key = api_key
         self.timeout_s = timeout_s
-        self.temperature = temperature
+        self.temperature = temp
         self.max_tokens = max_tokens
         self.extra_headers = dict(extra_headers or {})
+        self.last_usage: dict[str, Any] | None = None
 
     def complete(self, messages: list[dict[str, str]]) -> str:
+        self.last_usage = None
         url = f"{self.base_url}/chat/completions"
         payload = json.dumps(
             {
@@ -129,6 +153,14 @@ class OpenAICompatibleClient:
             raise ValueError("model response choices[0].message must be a JSON object")
         content = msg.get("content")
         finish_reason = choices[0].get("finish_reason")
+        usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+        self.last_usage = {
+            "prompt_tokens": _nonneg_int(usage.get("prompt_tokens")),
+            "completion_tokens": _nonneg_int(usage.get("completion_tokens")),
+            "finish_reason": (
+                finish_reason if isinstance(finish_reason, str) and finish_reason else None
+            ),
+        }
         if finish_reason == "length" and (
             content is None or (isinstance(content, str) and not content.strip())
         ):
@@ -629,6 +661,9 @@ class RepairLoop:
         attempts: list[AttemptResult],
         trajectories: list[TrajectoryRecord],
         messages: list[dict[str, str]],
+        prompt_tokens: int | None = None,
+        completion_tokens: int | None = None,
+        finish_reason: str | None = None,
     ) -> None:
         diag = Diagnostic(
             file="<response>",
@@ -667,6 +702,9 @@ class RepairLoop:
                 diagnostics=(diag,),
                 passed=False,
                 latency_ms=latency_ms,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                finish_reason=finish_reason,
             )
         )
         messages.append({"role": "assistant", "content": "(no output emitted)"})
@@ -729,6 +767,7 @@ class RepairLoop:
             try:
                 reply = self.client.complete(messages)
             except EmptyOutputLimitError as exc:
+                prompt_tok, comp_tok, finish_r = _client_turn_usage(self.client)
                 msg_text = str(exc) or "Model exhausted output token limit before emitting code."
                 self._record_empty_limit_turn(
                     task=task,
@@ -740,6 +779,9 @@ class RepairLoop:
                     attempts=attempts,
                     trajectories=trajectories,
                     messages=messages,
+                    prompt_tokens=prompt_tok,
+                    completion_tokens=comp_tok,
+                    finish_reason=finish_r,
                 )
                 continue
             except (TimeoutError, ValueError) as exc:
@@ -747,6 +789,11 @@ class RepairLoop:
                 is_transport = isinstance(exc, TimeoutError)
                 bucket = "timeout_or_transport" if is_transport else "format_or_protocol"
                 code = "TRANSPORT_TIMEOUT" if is_transport else "PROTOCOL_MALFORMED_RESPONSE"
+                prompt_tok, comp_tok, finish_r = (
+                    _client_turn_usage(self.client)
+                    if (not is_transport and isinstance(self.client, OpenAICompatibleClient))
+                    else (None, None, None)
+                )
                 attempt = AttemptResult(
                     task_id=task.task_id,
                     category=task.category,
@@ -783,10 +830,14 @@ class RepairLoop:
                         ),
                         passed=False,
                         latency_ms=latency_ms,
+                        prompt_tokens=prompt_tok,
+                        completion_tokens=comp_tok,
+                        finish_reason=finish_r,
                     )
                 )
                 break
 
+            prompt_tok, comp_tok, finish_r = _client_turn_usage(self.client)
             if not reply.strip():
                 self._record_empty_limit_turn(
                     task=task,
@@ -798,6 +849,9 @@ class RepairLoop:
                     attempts=attempts,
                     trajectories=trajectories,
                     messages=messages,
+                    prompt_tokens=prompt_tok,
+                    completion_tokens=comp_tok,
+                    finish_reason=finish_r,
                 )
                 continue
 
@@ -840,6 +894,9 @@ class RepairLoop:
                         diagnostics=(diag,),
                         passed=False,
                         latency_ms=latency_ms,
+                        prompt_tokens=prompt_tok,
+                        completion_tokens=comp_tok,
+                        finish_reason=finish_r,
                     )
                 )
                 messages.append({"role": "assistant", "content": reply})
@@ -893,6 +950,9 @@ class RepairLoop:
                         diagnostics=(diag,),
                         passed=False,
                         latency_ms=latency_ms,
+                        prompt_tokens=prompt_tok,
+                        completion_tokens=comp_tok,
+                        finish_reason=finish_r,
                     )
                 )
                 messages.append({"role": "assistant", "content": reply})
@@ -938,6 +998,9 @@ class RepairLoop:
                     diagnostics=report.diagnostics,
                     passed=report.passed,
                     latency_ms=latency_ms,
+                    prompt_tokens=prompt_tok,
+                    completion_tokens=comp_tok,
+                    finish_reason=finish_r,
                 )
             )
             if report.passed:

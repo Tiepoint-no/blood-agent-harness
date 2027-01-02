@@ -188,6 +188,8 @@ def _cmd_run_eval(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         model_name=args.model,
         api_key=api_key,
         timeout_s=args.model_timeout_s,
+        temperature=args.temperature,
+        max_tokens=args.max_tokens,
         extra_headers={"X-Blood-Pack-SHA256": pack.pack_sha256},
     )
     loop = RepairLoop(
@@ -199,11 +201,17 @@ def _cmd_run_eval(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     )
     all_attempts = []
     trajectories_lines: list[str] = []
+    total_prompt_tokens = 0
+    total_completion_tokens = 0
     for task in tasks:
         with tempfile.TemporaryDirectory(prefix=f"blood_eval_{task.task_id}_") as tmp:
             outcome = loop.run_task(task, Path(tmp))
             all_attempts.extend(outcome.attempts)
             for traj in outcome.trajectories:
+                if traj.prompt_tokens is not None:
+                    total_prompt_tokens += traj.prompt_tokens
+                if traj.completion_tokens is not None:
+                    total_completion_tokens += traj.completion_tokens
                 trajectories_lines.append(json.dumps(traj.to_dict(), sort_keys=True))
 
     if args.trajectories_out:
@@ -215,6 +223,10 @@ def _cmd_run_eval(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         "model": args.model,
         "tier": args.tier,
         "max_turns": args.max_turns,
+        "max_tokens": args.max_tokens,
+        "temperature": args.temperature,
+        "total_prompt_tokens": total_prompt_tokens,
+        "total_completion_tokens": total_completion_tokens,
         "summary": summary.to_dict(),
     }
     if args.out:
@@ -298,6 +310,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--api-key-env", default="OPENAI_API_KEY")
     p_eval.add_argument("--tier", default="compact", choices=("raw", "micro", "compact", "full"))
     p_eval.add_argument("--max-turns", type=int, default=4)
+    p_eval.add_argument("--max-tokens", type=int, default=4096)
+    p_eval.add_argument("--temperature", type=float, default=0.1)
     p_eval.add_argument("--blood-bin", default="blood")
     p_eval.add_argument("--cargo-bin", default="cargo")
     p_eval.add_argument("--preflight-bin", default="")

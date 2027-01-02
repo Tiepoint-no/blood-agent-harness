@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from blood_agent_harness.benchmark import load_tasks, summarize_attempts, verify_task_integrity
 from blood_agent_harness.cli import main as cli_main
 from blood_agent_harness.models import CliCapabilities
-from blood_agent_harness.pack import build_pack
+from blood_agent_harness.pack import build_pack, load_pack
 from blood_agent_harness.runner import BloodVerificationRunner, RepairLoop
 
 
@@ -814,3 +816,262 @@ def test_repair_loop_skips_repeat_tracking_on_non_timeout_infra_failure(tmp_path
         "Repeat detected: your submission matches rejected turn 1 verbatim."
         in to_client.seen_messages[2][-1]["content"]
     )
+
+
+def test_openai_client_captures_usage_validates_params_and_resets_on_error(monkeypatch) -> None:
+    import urllib.error
+
+    from blood_agent_harness.runner import EmptyOutputLimitError, OpenAICompatibleClient
+
+    for bad_max in (0, -1, True, 4096.0):
+        with pytest.raises(ValueError, match="max_tokens"):
+            OpenAICompatibleClient(
+                base_url="http://127.0.0.1:9999/v1", model_name="m", max_tokens=bad_max
+            )
+    for bad_temp in (-0.1, 2.5, float("nan"), float("inf"), float("-inf"), True, False, "0.1"):
+        with pytest.raises(ValueError, match="temperature"):
+            OpenAICompatibleClient(
+                base_url="http://127.0.0.1:9999/v1", model_name="m", temperature=bad_temp
+            )
+
+    responses: list[bytes | Exception] = [
+        json.dumps(
+            {
+                "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1200, "completion_tokens": 345},
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "choices": [{"message": {"content": ""}, "finish_reason": "length"}],
+                "usage": {"prompt_tokens": 1500, "completion_tokens": 4096},
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "choices": [{"message": {"content": "bad usage"}, "finish_reason": ""}],
+                "usage": {"prompt_tokens": True, "completion_tokens": -5},
+            }
+        ).encode(),
+        json.dumps(
+            {
+                "choices": [{"message": {"content": None}, "finish_reason": "content_filter"}],
+                "usage": {"prompt_tokens": 0, "completion_tokens": 12},
+            }
+        ).encode(),
+        b"not-json",
+        urllib.error.URLError("offline"),
+    ]
+
+    class _Resp:
+        def __init__(self, data: bytes) -> None:
+            self._data = data
+
+        def read(self) -> bytes:
+            return self._data
+
+        def __enter__(self) -> _Resp:
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+    def _fake_urlopen(req, timeout=0):
+        item = responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return _Resp(item)
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    client = OpenAICompatibleClient(
+        base_url="http://127.0.0.1:9999/v1",
+        model_name="demo",
+        max_tokens=6144,
+        temperature=0.0,
+    )
+    assert client.complete([{"role": "user", "content": "hi"}]) == "ok"
+    assert client.last_usage == {
+        "prompt_tokens": 1200,
+        "completion_tokens": 345,
+        "finish_reason": "stop",
+    }
+
+    with pytest.raises(EmptyOutputLimitError):
+        client.complete([{"role": "user", "content": "hi"}])
+    assert client.last_usage == {
+        "prompt_tokens": 1500,
+        "completion_tokens": 4096,
+        "finish_reason": "length",
+    }
+
+    assert client.complete([{"role": "user", "content": "hi"}]) == "bad usage"
+    assert client.last_usage == {
+        "prompt_tokens": None,
+        "completion_tokens": None,
+        "finish_reason": None,
+    }
+
+    with pytest.raises(ValueError, match="must be a string"):
+        client.complete([{"role": "user", "content": "hi"}])
+    assert client.last_usage == {
+        "prompt_tokens": 0,
+        "completion_tokens": 12,
+        "finish_reason": "content_filter",
+    }
+
+    with pytest.raises(ValueError, match="non-JSON"):
+        client.complete([{"role": "user", "content": "hi"}])
+    assert client.last_usage is None
+
+    with pytest.raises(TimeoutError):
+        client.complete([{"role": "user", "content": "hi"}])
+    assert client.last_usage is None
+
+
+def test_repair_loop_and_cli_run_eval_propagate_usage_and_flags(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from blood_agent_harness.models import TrajectoryRecord
+    from blood_agent_harness.runner import EmptyOutputLimitError
+
+    # TrajectoryRecord omits None usage keys and preserves explicit 0 counts
+    none_dict = TrajectoryRecord(
+        task_id="t",
+        blood_version="0.0.26",
+        pack_sha256="sha",
+        model="m",
+        turn=1,
+        candidate_files={},
+        failure_bucket="none",
+        diagnostics=(),
+        passed=True,
+        latency_ms=1.0,
+    ).to_dict()
+    assert "prompt_tokens" not in none_dict
+    assert "completion_tokens" not in none_dict
+    assert "finish_reason" not in none_dict
+    zero_dict = TrajectoryRecord(
+        task_id="t",
+        blood_version="0.0.26",
+        pack_sha256="sha",
+        model="m",
+        turn=1,
+        candidate_files={},
+        failure_bucket="none",
+        diagnostics=(),
+        passed=True,
+        latency_ms=1.0,
+        prompt_tokens=0,
+        completion_tokens=0,
+        finish_reason="stop",
+    ).to_dict()
+    assert zero_dict["prompt_tokens"] == 0 and zero_dict["completion_tokens"] == 0
+
+    root = Path(__file__).resolve().parents[1]
+    pack = load_pack(root / "packs" / "blood-0.0.26")
+    task = load_tasks(root / "benchmarks" / "hard_v1", language="blood")[0]
+    edit_file = task.editable_files[0]
+    good_reply = f"```blood file={edit_file}\n{task.reference_files[edit_file]}\n```"
+
+    class _UsageClient:
+        model_name = "demo-usage"
+
+        def __init__(self) -> None:
+            self.last_usage: dict | None = None
+            self.turn = 0
+
+        def complete(self, messages: list[dict[str, str]]) -> str:
+            self.turn += 1
+            if self.turn == 1:
+                self.last_usage = {
+                    "prompt_tokens": 900,
+                    "completion_tokens": 4096,
+                    "finish_reason": "length",
+                }
+                raise EmptyOutputLimitError("empty at cap")
+            self.last_usage = {
+                "prompt_tokens": 1100,
+                "completion_tokens": 220,
+                "finish_reason": "stop",
+            }
+            return good_reply
+
+    def _ok_runner(cmd, cwd, env, timeout_s):
+        return (0, "", "")
+
+    client = _UsageClient()
+    outcome = RepairLoop(
+        pack=pack,
+        verifier=BloodVerificationRunner(pack, runner=_ok_runner),
+        client=client,
+        max_turns=3,
+    ).run_task(task, tmp_path / "work")
+    assert outcome.passed
+    d1, d2 = (tr.to_dict() for tr in outcome.trajectories)
+    assert d1["prompt_tokens"] == 900 and d1["completion_tokens"] == 4096
+    assert d1["finish_reason"] == "length"
+    assert d2["prompt_tokens"] == 1100 and d2["completion_tokens"] == 220
+    assert d2["finish_reason"] == "stop"
+
+    # CLI run-eval passes --max-tokens and --temperature and sums token totals
+    captured: dict = {}
+
+    class _CliFakeClient:
+        def __init__(self, **kwargs) -> None:
+            captured.update(kwargs)
+            self.model_name = kwargs["model_name"]
+            self.last_usage = {
+                "prompt_tokens": 500,
+                "completion_tokens": 125,
+                "finish_reason": "stop",
+            }
+
+        def complete(self, messages: list[dict[str, str]]) -> str:
+            return good_reply
+
+    tasks_dir = tmp_path / "tasks"
+    tasks_dir.mkdir()
+    (tasks_dir / f"{task.task_id}.json").write_text(json.dumps(task.to_dict()), encoding="utf-8")
+    out_sum = tmp_path / "summary.json"
+    out_traj = tmp_path / "traj.jsonl"
+
+    monkeypatch.setattr("blood_agent_harness.cli.OpenAICompatibleClient", _CliFakeClient)
+    monkeypatch.setattr(
+        "blood_agent_harness.cli.BloodVerificationRunner",
+        lambda p, **kw: BloodVerificationRunner(
+            p, runner=lambda cmd, cwd, env, timeout_s: (0, "", ""), **kw
+        ),
+    )
+    rc = cli_main(
+        [
+            "run-eval",
+            "--pack",
+            str(root / "packs" / "blood-0.0.26"),
+            "--tasks-dir",
+            str(tasks_dir),
+            "--base-url",
+            "http://127.0.0.1:9999/v1",
+            "--model",
+            "demo",
+            "--max-tokens",
+            "6144",
+            "--temperature",
+            "0.25",
+            "--out",
+            str(out_sum),
+            "--trajectories-out",
+            str(out_traj),
+        ]
+    )
+    assert rc == 0
+    assert captured["max_tokens"] == 6144
+    assert captured["temperature"] == 0.25
+    summary_doc = json.loads(out_sum.read_text(encoding="utf-8"))
+    assert summary_doc["summary"]["pass_at_1"] == 1
+    assert summary_doc["max_tokens"] == 6144
+    assert summary_doc["temperature"] == 0.25
+    assert summary_doc["total_prompt_tokens"] == 500
+    assert summary_doc["total_completion_tokens"] == 125
+    traj_row = json.loads(out_traj.read_text(encoding="utf-8").splitlines()[0])
+    assert traj_row["prompt_tokens"] == 500 and traj_row["completion_tokens"] == 125
+    assert traj_row["finish_reason"] == "stop"
