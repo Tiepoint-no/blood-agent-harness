@@ -145,6 +145,14 @@ def test_git_change_workflow(project, tmp_path, monkeypatch):
     )
     assert guarded.returncode == 1
     assert json.loads(guarded.stdout)["failed_stage"] == "vm_test"
+    native_env = {**env, "BLOOD_MIN_NATIVE_TESTS": "1"}
+    refused = subprocess.run(cmd, cwd=PACK.parents[1], env=native_env, capture_output=True)
+    assert refused.returncode == 2
+    native = subprocess.run(
+        [*cmd[:2], "--native", *cmd[2:]], cwd=PACK.parents[1], env=native_env, capture_output=True
+    )
+    assert native.returncode == 1
+    assert json.loads(native.stdout)["failed_stage"] == "native_test"
     env["BLOOD_BIN"] = project[-1]
     assert subprocess.run(cmd, cwd=PACK.parents[1], env=env).returncode == 2
     (tmp_path / "demo/package.blood").write_text(PACKAGE.replace("[]", "[.Fs]"))
@@ -299,3 +307,39 @@ def test_minimum_does_not_mask_a_compiler_failure(project, capsys):
     stage = json.loads(capsys.readouterr().out)["stages"][-1]
     assert stage["exit_code"] == 7
     assert "vm_tests" not in stage
+
+
+@pytest.mark.parametrize("output, count, status", [
+    (vm_summary(9), 9, 0),
+    (vm_summary(10), 10, 0),
+    (vm_summary(8), 8, 1),
+    ("", None, 1),
+    (vm_summary(9) + "\n" + vm_summary(9), None, 1),
+])
+def test_native_minimum_is_independent(project, capsys, output, count, status):
+    with Path(project[-1]).open("a") as script:
+        script.write(
+            'case "$*" in\n'
+            f"""*"--engine vm"*) echo '{vm_summary(8)}' ;;\n"""
+            f"""*"--engine native"*) echo '{output}' >&2 ;; esac\n"""
+        )
+    assert main([*project, "--native", "--min-vm-tests", "8", "--min-native-tests", "9"]) == status
+    report = json.loads(capsys.readouterr().out)
+    vm, native = report["stages"][-2:]
+    assert vm["vm_tests"] == {"minimum": 8, "passed": 8}
+    assert native["native_tests"] == {"minimum": 9, "passed": count}
+    assert "vm_tests" not in native and "native_tests" not in vm
+    assert native["exit_code"] == 0
+    if status:
+        assert report["failed_stage"] == "native_test"
+        assert report["diagnostics"][0]["code"] == "HARNESS_NATIVE_TEST_COUNT"
+
+
+@pytest.mark.parametrize(
+    "args", [["--min-native-tests", "9"], ["--native", "--min-native-tests", "0"]]
+)
+def test_native_minimum_requires_explicit_native_and_positive_count(project, capsys, args):
+    assert main([*project, *args]) == 2
+    assert json.loads(capsys.readouterr().out)["failed_stage"] == "setup"
+    log = Path(project[-1] + ".log")
+    assert not log.exists() or "--engine" not in log.read_text()

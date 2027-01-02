@@ -164,6 +164,8 @@ def _verify_package(args: argparse.Namespace, workspace: Path) -> tuple[int, dic
     strict = args.strict_toolchain or automatic
     blood_bin = args.blood_bin
     try:
+        if args.min_native_tests is not None and not args.native:
+            raise ValueError("--min-native-tests requires --native")
         baseline_pkg = None
         if args.baseline_package is not None:
             base = Path(args.baseline_package)
@@ -215,6 +217,7 @@ def _verify_package(args: argparse.Namespace, workspace: Path) -> tuple[int, dic
             scanner_bin=args.scanner_bin,
             stage_timeout_s=args.timeout_s,
             min_vm_tests=args.min_vm_tests,
+            min_native_tests=args.min_native_tests,
         )
     except (OSError, ValueError) as exc:
         return 2, {
@@ -386,6 +389,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--allowed-caps", nargs="*", default=None)
     p_ver.add_argument(
         "--min-vm-tests", type=int, help="Require a complete VM summary with at least N passes"
+    )
+    p_ver.add_argument(
+        "--min-native-tests", type=int, help="Require N or more native passes with --native"
     )
     p_ver.add_argument("--native", action="store_true")
     p_ver.add_argument("--verify", action="store_true")

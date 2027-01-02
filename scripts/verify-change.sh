@@ -1,8 +1,13 @@
 #!/bin/sh
 # Run from a trusted harness checkout against a package in a Git worktree.
 set -eu
+native=no
+if [ "${1:-}" = --native ]; then
+    native=yes
+    shift
+fi
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
-    echo "usage: $0 PACKAGE_DIR BASE_COMMIT [PACK_DIR]" >&2
+    echo "usage: $0 [--native] PACKAGE_DIR BASE_COMMIT [PACK_DIR]" >&2
     exit 2
 fi
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -24,6 +29,12 @@ else
 fi
 if [ -n "${BLOOD_MIN_VM_TESTS:-}" ]; then
     set -- "$@" --min-vm-tests "$BLOOD_MIN_VM_TESTS"
+fi
+if [ "$native" = yes ]; then
+    set -- "$@" --native
+fi
+if [ -n "${BLOOD_MIN_NATIVE_TESTS:-}" ]; then
+    set -- "$@" --min-native-tests "$BLOOD_MIN_NATIVE_TESTS"
 fi
 PYTHONPATH="$root" python3 -B -P -m blood_agent_harness.cli verify --workspace "$package" \
     --git-base "$base" "$@"
