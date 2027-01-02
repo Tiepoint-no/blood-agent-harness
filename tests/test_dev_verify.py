@@ -105,6 +105,19 @@ def test_git_change_workflow(project, tmp_path, monkeypatch):
         )
 
     assert verify("HEAD").returncode == 0
+    # Keep a reachable local promisor so accidental lazy fetching would succeed.
+    git("config", "uploadpack.allowFilter", "true")
+    clone = tmp_path / "partial"
+    git("clone", "--no-checkout", "--filter=blob:none", tmp_path.as_uri(), str(clone))
+    (clone / "demo").mkdir()
+    (clone / "demo/package.blood").write_text(PACKAGE)
+    missing = subprocess.run(
+        ["sh", "scripts/verify-change.sh", str(clone / "demo"), "HEAD", str(PACK)],
+        cwd=PACK.parents[1],
+        env={**os.environ, "BLOOD_BIN": project[-1]},
+        capture_output=True,
+    )
+    assert missing.returncode == 2
     assert verify("missing-ref").returncode == 2
     tools = tmp_path / "versions" / "v0.0.30"
     tools.mkdir(parents=True)

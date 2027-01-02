@@ -1,6 +1,8 @@
 #!/bin/sh
 # Run from a trusted harness checkout against a package in a Git worktree.
 set -eu
+# Refuse missing promisor objects, including on Git versions without lazy-fetch control.
+export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=""
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
     echo "usage: $0 PACKAGE_DIR BASE_COMMIT [PACK_DIR]" >&2
     exit 2
