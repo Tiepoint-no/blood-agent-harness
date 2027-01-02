@@ -43,7 +43,7 @@ Keep modules small, immutable, and free of non-stdlib runtime dependencies in `b
 
 ## Check an existing Blood package before a PR
 
-From a trusted harness checkout with Python 3.11+ and Git, point the script at
+With Python 3.11+ and Git, point the script from a trusted harness checkout at
 a package directory in a Git worktree. Use a reviewed base commit containing
 that package and a matching compiler and pack. Run only trusted packages or
 use an isolated runner. The harness executes package tests.
@@ -57,7 +57,22 @@ and replace HEAD with the merge-base SHA. The script compares the entire working
 package, including unstaged changes, against the committed manifest. It runs
 without a model and never checks out the base. Missing history stops the check.
 
-The script combines two optional flags on `blood-harness verify`.
+The script uses `blood-harness verify --git-base REV`. It resolves REV locally,
+reads the committed package manifest and runs strict verification on a temporary
+copy of the working package. This includes untracked files and excludes Git
+metadata and `.blood-cache`. Symlinks are preserved. A temporary copy is not
+a sandbox. Only run trusted code. The JSON field `base_commit` identifies the
+baseline, not the contents of your local edits.
+
+You can also run the script from your package directory. The default pack
+directory belongs to the harness checkout. Explicit paths are relative to
+the directory where you run the command.
+
+```sh
+BLOOD_TOOLCHAINS=/path/to/versions /path/to/harness/scripts/verify-change.sh . HEAD
+```
+
+For existing workflows without Git, use the following CLI options.
 
 - `--baseline-package FILE` checks the toolchain pin and capability ceiling against
   a separate manifest. An explicit `--allowed-caps` replaces that ceiling.
@@ -66,7 +81,7 @@ The script combines two optional flags on `blood-harness verify`.
   Version matching does not authenticate compiler binaries.
 
 Exit 0 means the configured stages passed, 1 means verification failed and 2
-indicates a setup error. Inspect stderr for Git failures. Review intentional
+indicates a setup error. Git failures appear in the JSON error field. Review intentional
 toolchain upgrades separately. Keep native tests and project-specific checks.
 
 ### Work on packages with different compiler versions
@@ -88,8 +103,8 @@ blood-harness verify --workspace ./pkg --baseline-package ../base.blood \
   --packs-dir ./packs --toolchains-dir /path/to/versions --native
 ```
 
-Either directory flag enables strict version checks and requires a separate
-baseline. Automatic selection accepts stable numeric versions only. It stops
+Either directory flag enables strict version checks and requires
+`--baseline-package` or `--git-base`. Automatic selection accepts stable numeric versions only. It stops
 on changed pins or missing versions without downloading or choosing a fallback.
 Inspect `toolchain` in the JSON report for the baseline, package, compiler and
 pack versions and the pack digest.
