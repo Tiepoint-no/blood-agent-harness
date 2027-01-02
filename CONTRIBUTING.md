@@ -108,3 +108,23 @@ Either directory flag enables strict version checks and requires
 on changed pins or missing versions without downloading or choosing a fallback.
 Inspect `toolchain` in the JSON report for the baseline, package, compiler and
 pack versions and the pack digest.
+
+### Detect missing VM tests
+
+If the project normally runs eight VM tests, require at least eight to pass.
+
+```sh
+BLOOD_MIN_VM_TESTS=8 scripts/verify-change.sh /path/to/project/pkg HEAD
+```
+
+The equivalent CLI option is `blood-harness verify --min-vm-tests 8` alongside
+the usual workspace and pack options. Choose a positive minimum from a known
+good run. Count only VM tests. Native-only tests run separately.
+
+With the option enabled, a successful VM process must emit one complete Blood
+summary. The picked, executed and passed counts must agree, with no failures,
+skips or refusals. A missing, ambiguous or inconsistent summary fails the stage.
+The JSON stage records `vm_tests.minimum` and `vm_tests.passed` (null if
+unreadable). A count failure returns 1 even when the compiler exit code was 0.
+The default behavior is unchanged. This check detects a drop in test count.
+It cannot detect a replaced test or a weakened assertion.

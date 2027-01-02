@@ -22,5 +22,8 @@ if [ -n "${BLOOD_TOOLCHAINS:-}" ]; then
 else
     set -- "$@" --blood-bin "${BLOOD_BIN:-blood}"
 fi
+if [ -n "${BLOOD_MIN_VM_TESTS:-}" ]; then
+    set -- "$@" --min-vm-tests "$BLOOD_MIN_VM_TESTS"
+fi
 PYTHONPATH="$root" python3 -B -P -m blood_agent_harness.cli verify --workspace "$package" \
     --git-base "$base" "$@"

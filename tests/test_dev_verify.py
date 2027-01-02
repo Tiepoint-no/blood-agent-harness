@@ -41,6 +41,7 @@ def test_verified_identity(project, capsys):
     assert main(project) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["passed"]
+    assert "vm_tests" not in data["stages"][2]
     assert data["toolchain"]["compiler"] == "0.0.30"
     assert len(data["toolchain"]["pack_sha256"]) == 64
     assert [s["stage"] for s in data["stages"]] == ["check", "lint", "vm_test"]
@@ -77,6 +78,7 @@ def test_git_change_workflow(project, tmp_path, monkeypatch):
     import subprocess
 
     monkeypatch.delenv("BLOOD_TOOLCHAINS", raising=False)
+    monkeypatch.delenv("BLOOD_MIN_VM_TESTS", raising=False)
 
     def git(*args):
         subprocess.run(["git", *args], cwd=tmp_path, check=True)
@@ -138,6 +140,11 @@ def test_git_change_workflow(project, tmp_path, monkeypatch):
     result = subprocess.run(cmd, cwd=PACK.parents[1], env=env, capture_output=True)
     assert result.returncode == 0
     assert json.loads(result.stdout)["toolchain"]["baseline"] == "0.0.30"
+    guarded = subprocess.run(
+        cmd, cwd=PACK.parents[1], env={**env, "BLOOD_MIN_VM_TESTS": "1"}, capture_output=True
+    )
+    assert guarded.returncode == 1
+    assert json.loads(guarded.stdout)["failed_stage"] == "vm_test"
     env["BLOOD_BIN"] = project[-1]
     assert subprocess.run(cmd, cwd=PACK.parents[1], env=env).returncode == 2
     (tmp_path / "demo/package.blood").write_text(PACKAGE.replace("[]", "[.Fs]"))
@@ -210,6 +217,7 @@ def test_helper_runs_from_project_root_with_relative_workspace(project, tmp_path
     script = PACK.parents[1] / "scripts/verify-change.sh"
     env = dict(os.environ, BLOOD_BIN=project[-1])
     env.pop("BLOOD_TOOLCHAINS", None)
+    env.pop("BLOOD_MIN_VM_TESTS", None)
     subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
     subprocess.run(["git", "add", "package.blood"], cwd=workspace, check=True)
     subprocess.run(
@@ -233,3 +241,61 @@ def test_helper_runs_from_project_root_with_relative_workspace(project, tmp_path
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["passed"]
+
+
+def vm_summary(count):
+    return (
+        f"ok listed=0 picked={count} executed={count} passed={count} "
+        "failed=0 skipped=0 refused=0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("output", "count", "expected"),
+    [
+        (vm_summary(8), 8, 0),
+        (vm_summary(9), 9, 0),
+        (vm_summary(7), 7, 1),
+        (vm_summary(0), 0, 1),
+        ("", None, 1),
+        (vm_summary(8) + "\n" + vm_summary(7), None, 1),
+        (vm_summary(8).replace("executed=8", "executed=7"), None, 1),
+        (vm_summary(8).replace("failed=0", "failed=1"), None, 1),
+        (vm_summary(8).replace("skipped=0", "skipped=1"), None, 1),
+        (vm_summary(8).replace("refused=0", "refused=1"), None, 1),
+    ],
+)
+def test_vm_minimum(project, capsys, output, count, expected):
+    compiler = Path(project[-1])
+    with compiler.open("a") as script:
+        script.write(
+            'case "$*" in *"--engine vm"*)\n'
+            'echo "warning" >&2\n'
+            f"echo '{'x' * 480}'\n"
+            f"echo '{output}'\n"
+            ";; esac\n"
+        )
+    assert main([*project, "--min-vm-tests", "8", "--native"]) == expected
+    report = json.loads(capsys.readouterr().out)
+    vm = report["stages"][2]
+    assert vm["vm_tests"] == {"minimum": 8, "passed": count}
+    assert vm["exit_code"] == 0
+    assert vm["passed"] == report["passed"] == (expected == 0)
+    if expected:
+        assert report["failed_stage"] == "vm_test"
+        assert len(report["stages"]) == 3
+        assert report["diagnostics"][0]["code"] == "HARNESS_VM_TEST_COUNT"
+
+
+def test_invalid_minimum(project, capsys):
+    assert main([*project, "--min-vm-tests", "0"]) == 2
+    assert json.loads(capsys.readouterr().out)["failed_stage"] == "setup"
+
+def test_minimum_does_not_mask_a_compiler_failure(project, capsys):
+    compiler = Path(project[-1])
+    with compiler.open("a") as script:
+        script.write('case "$*" in *"--engine vm"*) exit 7 ;; esac\n')
+    assert main([*project, "--min-vm-tests", "8"]) == 1
+    stage = json.loads(capsys.readouterr().out)["stages"][-1]
+    assert stage["exit_code"] == 7
+    assert "vm_tests" not in stage
