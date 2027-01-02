@@ -204,12 +204,15 @@ def _copy_git_package(
 
 def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     workspace = Path(args.workspace)
-    if args.git_base is None:
+    if args.git_base is None and args.git_target is None:
         if args.staged or args.git_head is not None:
-            option = "--staged" if args.staged else "--git-head"
+            error = (
+                "--staged requires --git-base" if args.staged
+                else "--git-head requires --git-base or --git-target"
+            )
             return 2, {
                 "passed": False, "failed_stage": "setup", "stages": [],
-                "error": f"{option} requires --git-base",
+                "error": error,
             }
         return _verify_package(args, workspace)
 
@@ -223,9 +226,28 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             raise ValueError(error.strip() or "could not read local Git baseline")
         return output
 
+    def resolve(rev: str) -> str:
+        return git("rev-parse", "--verify", "--end-of-options", rev + "^{commit}").strip()
+
     try:
-        commit = git("rev-parse", "--verify", "--end-of-options", args.git_base + "^{commit}")
-        commit = commit.strip()
+        target = None
+        head = resolve(args.git_head) if args.git_head is not None else None
+        if args.git_target is not None:
+            if args.staged:
+                raise ValueError("--git-target checks commits and cannot be used with --staged")
+            if git("rev-parse", "--is-shallow-repository").strip() != "false":
+                raise ValueError("cannot determine a reliable base in a shallow clone")
+            target = resolve(args.git_target)
+            head = head or resolve("HEAD")
+            try:
+                bases = git("merge-base", "--all", target, head).splitlines()
+            except ValueError as exc:
+                raise ValueError(f"could not resolve local merge base: {exc}") from exc
+            if len(bases) != 1:
+                raise ValueError("expected one merge base, choose an explicit --git-base")
+            commit = bases[0]
+        else:
+            commit = resolve(args.git_base)
         manifest = git("cat-file", "blob", f"{commit}:./package.blood")
         with tempfile.TemporaryDirectory(prefix="blood-verify-") as directory:
             root = Path(directory)
@@ -234,11 +256,6 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             base = root / "base.blood"
             base.write_text(manifest, encoding="utf-8")
             copy = root / "package"
-            head = None
-            if args.git_head is not None:
-                head = git(
-                    "rev-parse", "--verify", "--end-of-options", args.git_head + "^{commit}"
-                ).strip()
             if args.staged or head is not None:
                 tree = _copy_git_package(workspace, copy, args.timeout_s, head)
             else:
@@ -254,6 +271,8 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
                 result["staged_tree"] = tree
             elif head is not None:
                 result.update(head_commit=head, head_tree=tree)
+            if target is not None:
+                result["target_commit"] = target
             return code, dict(result, base_commit=commit)
     except (OSError, ValueError) as exc:
         return 2, {"passed": False, "failed_stage": "setup", "stages": [], "error": str(exc)}
@@ -481,13 +500,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--summary", action="store_true", help="Print a short terminal report instead of JSON"
     )
     source = p_ver.add_mutually_exclusive_group()
-    source.add_argument("--git-head", help="Verify this local commit against --git-base")
+    source.add_argument("--git-head", help="Check this commit against --git-base or --git-target")
     source.add_argument(
         "--staged", action="store_true", help="Verify indexed package files with --git-base"
     )
     baseline = p_ver.add_mutually_exclusive_group()
     baseline.add_argument(
         "--git-base", help="Verify a disposable working copy against this local Git revision"
+    )
+    baseline.add_argument(
+        "--git-target", help="Verify HEAD or --git-head against its unique merge base with this ref"
     )
     baseline.add_argument(
         "--baseline-package", help="Compare caps and pin with a separate package.blood"

@@ -64,26 +64,25 @@ metadata and `.blood-cache`. Symlinks are preserved. A temporary copy is not
 a sandbox. Only run trusted code. The JSON field `base_commit` identifies the
 baseline, not the contents of your local edits.
 
-To check a committed PR independently of staged, unstaged and untracked
-files, resolve the candidate and base in the project checkout first.
+To check committed HEAD against the branch point with a local target, run
+this from the project checkout. Refresh the target ref separately.
 
 ```sh
-head=$(git rev-parse --verify HEAD) || exit 2
-[ "$(git rev-parse --is-shallow-repository)" = false ] || exit 2
-base=$(git merge-base --all origin/main "$head") || exit 2
-[ "$(printf '%s\n' "$base" | wc -l)" -eq 1 ] || exit 2
 BLOOD_TOOLCHAINS=/path/to/versions /path/to/harness/scripts/verify-change.sh \
-  --git-head "$head" pkg "$base"
+  --branch pkg refs/remotes/origin/main
 ```
 
-The equivalent CLI options are `verify --git-head REV --git-base BASE`.
-The harness reads the candidate package directly from local Git objects.
-The JSON report records `head_commit`, the package subtree `head_tree` and
-`base_commit`. Choose either `--staged` or `--git-head`. Both modes require
-a local package directory and regular files. Neither checks out a revision.
-Refresh the base ref separately when needed. Use full history and a single
-merge base for this recipe. A shallow clone can return an older ancestor
-even when the merge-base command succeeds.
+This calls `verify --git-target REF`. To check a different candidate, add
+`--git-head REV` to the CLI invocation. The harness resolves both commits
+locally and requires full history and a single merge base. A shallow clone
+can return an older ancestor even when Git reports success. The JSON report
+records `target_commit`, `head_commit`, the package subtree `head_tree` and
+the common ancestor `base_commit`.
+
+For an explicit baseline, keep using `--git-head REV --git-base BASE` or
+`scripts/verify-change.sh --git-head REV pkg BASE`. Both committed modes
+read regular files from local Git objects and ignore staged, unstaged and
+untracked edits. They require a local package directory.
 
 Before committing a partially staged change, check the index from your shell.
 

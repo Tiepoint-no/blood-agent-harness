@@ -2,9 +2,13 @@
 # Run from a trusted harness checkout against a package in a Git worktree.
 set -eu
 head=
+baseline=--git-base
 staged=no
 if [ "${1:-}" = --staged ]; then
     staged=yes
+    shift
+elif [ "${1:-}" = --branch ]; then
+    baseline=--git-target
     shift
 elif [ "${1:-}" = --git-head ]; then
     head=${2:-}
@@ -25,7 +29,7 @@ if [ "${1:-}" = --summary ]; then
     shift
 fi
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
-    echo "usage: $0 [--staged | --git-head REV] [--native] [--summary] PACKAGE_DIR BASE_COMMIT [PACK_DIR]" >&2
+    echo "usage: $0 [--staged | --branch | --git-head REV] [--native] [--summary] PACKAGE_DIR BASE_OR_TARGET [PACK_DIR]" >&2
     exit 2
 fi
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -63,4 +67,4 @@ if [ "$summary" = yes ]; then
     set -- "$@" --summary
 fi
 PYTHONPATH="$root" python3 -B -P -m blood_agent_harness.cli verify --workspace "$package" \
-    --git-base "$base" "$@"
+    "$baseline" "$base" "$@"
