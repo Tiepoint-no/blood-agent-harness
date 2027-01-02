@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .benchmark import load_tasks, summarize_attempts, verify_task_integrity
-from .capabilities import parse_package_blood_file
+from .capabilities import parse_package_blood, parse_package_blood_file
 from .diagnostics import load_diagnostics_map
 from .models import CliCapabilities
 from .pack import (
@@ -123,8 +123,10 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     workspace = Path(args.workspace)
     pkg_path = workspace / "package.blood"
     identity: dict[str, str] = {}
+    automatic = args.packs_dir is not None or args.toolchains_dir is not None
+    strict = args.strict_toolchain or automatic
+    blood_bin = args.blood_bin
     try:
-        pack = load_pack(Path(args.pack))
         baseline_pkg = None
         if args.baseline_package is not None:
             base = Path(args.baseline_package)
@@ -134,18 +136,32 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         elif pkg_path.is_file():
             baseline_pkg = pkg_path.read_text(encoding="utf-8")
 
-        if args.strict_toolchain:
-            pin = parse_package_blood_file(pkg_path).toolchain
+        pin = parse_package_blood_file(pkg_path).toolchain if strict else ""
+        if automatic:
+            if args.baseline_package is None or baseline_pkg is None:
+                raise ValueError("automatic selection requires --baseline-package")
+            base_pin = parse_package_blood(baseline_pkg).toolchain
+            identity.update(package=pin, baseline=base_pin)
+            if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", base_pin):
+                raise ValueError("expected a stable numeric baseline toolchain pin")
+            if base_pin != pin:
+                raise ValueError("package toolchain changed from the baseline")
+            if args.toolchains_dir is not None:
+                blood_bin = str(Path(args.toolchains_dir) / f"v{pin}" / "blood")
+        pack = load_pack(
+            Path(args.pack) if args.pack is not None else Path(args.packs_dir) / f"blood-{pin}"
+        )
+        if strict:
             identity.update(package=pin, pack=pack.blood_version, pack_sha256=pack.pack_sha256)
             if pin != pack.blood_version or pin != pack.capabilities.semver:
                 raise ValueError("package toolchain does not match the pack")
             # Resolve once so probing and stages use the same path across working directories.
-            binary = shutil.which(args.blood_bin)
+            binary = shutil.which(blood_bin)
             if not binary:
-                raise ValueError(f"Blood compiler unavailable: {args.blood_bin}")
-            args.blood_bin = os.path.abspath(binary)
+                raise ValueError(f"Blood compiler unavailable: {blood_bin}")
+            blood_bin = os.path.abspath(binary)
             rc, out, err = default_command_runner(
-                [args.blood_bin, "--version"], workspace, offline_blood_env(), args.timeout_s
+                [blood_bin, "--version"], workspace, offline_blood_env(), args.timeout_s
             )
             match = re.match(r"blood\s+(\S+)", (out or err).strip())
             if rc or not match:
@@ -161,7 +177,7 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     allowed_caps = tuple(args.allowed_caps) if args.allowed_caps is not None else None
     verifier = BloodVerificationRunner(
         pack,
-        blood_bin=args.blood_bin,
+        blood_bin=blood_bin,
         preflight_bin=args.preflight_bin,
         scanner_bin=args.scanner_bin,
         stage_timeout_s=args.timeout_s,
@@ -174,7 +190,7 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         run_verify=args.verify,
     )
     result = report.to_dict()
-    if args.strict_toolchain:
+    if strict:
         result["toolchain"] = identity
     return (0 if report.passed else 1), result
 
@@ -312,7 +328,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_upg.add_argument("--blood-bin", default="blood")
 
     p_ver = sub.add_parser("verify", help="Run the 4-stage Blood verification ladder.")
-    p_ver.add_argument("--pack", required=True)
+    packs = p_ver.add_mutually_exclusive_group(required=True)
+    packs.add_argument("--pack")
+    packs.add_argument("--packs-dir", help="Select blood-VERSION from the baseline pin")
     p_ver.add_argument("--workspace", required=True)
     p_ver.add_argument(
         "--baseline-package", help="Compare caps and pin with a separate package.blood"
@@ -324,7 +342,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--allowed-caps", nargs="*", default=None)
     p_ver.add_argument("--native", action="store_true")
     p_ver.add_argument("--verify", action="store_true")
-    p_ver.add_argument("--blood-bin", default="blood")
+    compilers = p_ver.add_mutually_exclusive_group()
+    compilers.add_argument("--blood-bin", default="blood")
+    compilers.add_argument("--toolchains-dir", help="Select vVERSION/blood from the baseline pin")
     p_ver.add_argument("--preflight-bin", default="")
     p_ver.add_argument("--scanner-bin", default="")
     p_ver.add_argument("--timeout-s", type=float, default=30.0)

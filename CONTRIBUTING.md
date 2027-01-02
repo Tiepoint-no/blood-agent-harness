@@ -68,3 +68,28 @@ The script combines two optional flags on `blood-harness verify`.
 Exit 0 means the configured stages passed, 1 means verification failed and 2
 indicates a setup error. Inspect stderr for Git failures. Review intentional
 toolchain upgrades separately. Keep native tests and project-specific checks.
+
+### Work on packages with different compiler versions
+
+Omit the pack argument to select it from the committed manifest. For example,
+a base pin of `0.0.28` selects `packs/blood-0.0.28`. Set `BLOOD_TOOLCHAINS` to
+a local directory containing `v0.0.28/blood` and any other required versions.
+
+```sh
+BLOOD_TOOLCHAINS=/path/to/versions scripts/verify-change.sh /path/to/project/pkg HEAD
+```
+
+With a single compiler, set `BLOOD_BIN` or use `blood` on PATH instead.
+Setting both variables is an error. For a disposable workspace or native tests,
+call the CLI directly with the trusted manifest saved outside the working copy.
+
+```sh
+blood-harness verify --workspace ./pkg --baseline-package ../base.blood \
+  --packs-dir ./packs --toolchains-dir /path/to/versions --native
+```
+
+Either directory flag enables strict version checks and requires a separate
+baseline. Automatic selection accepts stable numeric versions only. It stops
+on changed pins or missing versions without downloading or choosing a fallback.
+Inspect `toolchain` in the JSON report for the baseline, package, compiler and
+pack versions and the pack digest.
