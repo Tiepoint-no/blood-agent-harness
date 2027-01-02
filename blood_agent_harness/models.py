@@ -188,6 +188,7 @@ class VerificationStageResult:
     diagnostics: tuple[Diagnostic, ...] = ()
     stderr_excerpt: str = ""
     is_infra_failure: bool = False
+    vm_tests: dict[str, int | None] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -201,6 +202,7 @@ class VerificationStageResult:
             "diagnostics": [d.to_dict() for d in self.diagnostics],
             "stderr_excerpt": self.stderr_excerpt,
             "is_infra_failure": self.is_infra_failure,
+            **({"vm_tests": self.vm_tests} if self.vm_tests is not None else {}),
         }
 
 

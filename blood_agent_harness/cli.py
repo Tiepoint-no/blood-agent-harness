@@ -208,19 +208,20 @@ def _verify_package(args: argparse.Namespace, workspace: Path) -> tuple[int, dic
             identity["compiler"] = match[1]
             if match[1] != pin:
                 raise ValueError("installed compiler does not match the package toolchain")
+        verifier = BloodVerificationRunner(
+            pack,
+            blood_bin=blood_bin,
+            preflight_bin=args.preflight_bin,
+            scanner_bin=args.scanner_bin,
+            stage_timeout_s=args.timeout_s,
+            min_vm_tests=args.min_vm_tests,
+        )
     except (OSError, ValueError) as exc:
         return 2, {
             "passed": False, "failed_stage": "setup", "stages": [],
             "error": str(exc), "toolchain": identity,
         }
     allowed_caps = tuple(args.allowed_caps) if args.allowed_caps is not None else None
-    verifier = BloodVerificationRunner(
-        pack,
-        blood_bin=blood_bin,
-        preflight_bin=args.preflight_bin,
-        scanner_bin=args.scanner_bin,
-        stage_timeout_s=args.timeout_s,
-    )
     report = verifier.verify_workspace(
         workspace,
         baseline_package_text=baseline_pkg,
@@ -383,6 +384,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Require matching package, pack and compiler versions",
     )
     p_ver.add_argument("--allowed-caps", nargs="*", default=None)
+    p_ver.add_argument(
+        "--min-vm-tests", type=int, help="Require a complete VM summary with at least N passes"
+    )
     p_ver.add_argument("--native", action="store_true")
     p_ver.add_argument("--verify", action="store_true")
     compilers = p_ver.add_mutually_exclusive_group()
