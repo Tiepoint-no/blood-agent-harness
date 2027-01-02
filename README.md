@@ -13,15 +13,17 @@ Blood is moving fast through pre-alpha (`0.0.25` → `0.0.26` → `0.0.27` → `
 
 ## Measured Results (Blood `0.0.30`, Frozen Model Weights, `2 Jan 2027`)
 
-With zero weight changes, swapping to `packs/blood-0.0.30/` (`7,871` compiler-extracted stdlib symbols, `BLOOD_TOOLCHAIN=local`, exact per-turn token telemetry, and opt-in `--max-transient-retries 1`) and verifying live against `blood 0.0.30`:
+With zero weight changes, swapping to `packs/blood-0.0.30/` (`pack_sha256` prefix `083a4dc9d7ee`, `7,871` compiler-extracted stdlib symbols, `BLOOD_TOOLCHAIN=local`, exact per-turn token telemetry) and verifying live against `blood 0.0.30`:
 
-| Model & Hardware | Benchmark | `pass@1` | `pass@4` | Mean Turns | Notes (`0` fine-tuning) |
-|---|---|---:|---:|---:|---|
-| **Mistral 5 Flash** (4× RTX PRO 6000 Blackwell, `8K`/`4K`) | `suite_v1` (30 Blood) | **`28/30` (93.3%)** | **`30/30` (100.0%)** | `1.133` | `4m 42s`, `39,246` prompt / `18,772` completion tok |
-| **Mistral 5 Flash** (4× RTX PRO 6000 Blackwell, `8K`/`4K`) | `hard_v1` (12 Blood) | **`11/12` (91.7%)** | **`12/12` (100.0%)** | `1.083` | `3m 51s`, **`-23.7%` prompt tok** vs `0.0.26` (`15,160` / `16,360`) |
-| **Mistral 5 Nano** (1× RTX PRO 6000 Blackwell, `8K`/`4K`) | `suite_v1` (30 Blood) | `26/30` (86.7%) | **`29/30` (96.7%)** | `1.172` | `8m 56s`, `0` compiler/logic failures (1 task hit 4K cap × 4) |
-| **Mistral 5 Nano** (1× RTX PRO 6000 Blackwell, `8K`/`4K`) | `hard_v1` (12 Blood) | `8/12` (66.7%) | **`12/12` (100.0%)** | `1.333` | `6m 19s`, recovered two `4,096`-tok `finish_reason=length` hits on T2 |
-| **GPT-OSS-20B** (70 W Intel Arc Pro B50, `16K`/`6,144`) | `hard_v1` (12 Blood) | `0/12` (0.0%) | **`10/12` (83.3%)** | `2.800` | `21m 54s`, **`--max-transient-retries 1` rescued a T1 `HTTP 503` → T4 PASS** |
+| Model & Hardware | Benchmark | Harness Rev & Retry Setting | `pass@1` | `pass@4` | Mean Turns (Passed Only) | Notes (`0` fine-tuning) |
+|---|---|---|---:|---:|---:|---|
+| **Mistral 5 Flash** (4× RTX PRO 6000 Blackwell, `8K`/`4K`) | `suite_v1` (30 Blood) | `65172df` (`retries=1`) | **`28/30` (93.3%)** | **`30/30` (100.0%)** | `1.133` | `4m 42s`, `39,246` prompt / `18,772` completion tok (`0` 503s) |
+| **Mistral 5 Flash** (4× RTX PRO 6000 Blackwell, `8K`/`4K`) | `hard_v1` (12 Blood) | `108f065` (pre-PR #21, `0`) | **`11/12` (91.7%)** | **`12/12` (100.0%)** | `1.083` | `3m 51s`, `15,160` prompt / `16,360` completion tok (`0` 503s) |
+| **Mistral 5 Nano** (1× RTX PRO 6000 Blackwell, `8K`/`4K`) | `suite_v1` (30 Blood) | `65172df` (`retries=1`) | `26/30` (86.7%) | **`29/30` (96.7%)** | `1.172` | `8m 56s`, `0` compiler/logic failures (1 task hit 4K cap × 4) |
+| **Mistral 5 Nano** (1× RTX PRO 6000 Blackwell, `8K`/`4K`) | `hard_v1` (12 Blood) | `108f065` (pre-PR #21, `0`) | `8/12` (66.7%) | **`12/12` (100.0%)** | `1.333` | `6m 19s`, 2 Turn-1 `finish_reason=length` hits passed on T2 (`0` 503s) |
+| **GPT-OSS-20B** (70 W Intel Arc Pro B50, `16K`/`6,144`) | `hard_v1` (12 Blood) | `65172df` (`retries=1`) | `0/12` (0.0%) | **`10/12` (83.3%)** | `2.800` | `21m 54s`, 1 observed T1 `HTTP 503` retried (`n=1`) → T4 pass; `36` total turns |
+
+*Methodology notes (`0.0.30`): `Mean Turns` averages only over passing tasks. The two Blackwell `hard_v1` rows executed on `108f065` before PR #21 existed (fail-fast `0` retries; zero `HTTP 503`s occurred on Blackwell). Blackwell routes enforced server-side `temperature=0` and `reasoning_effort=low`; `GPT-OSS-20B` ran at `temperature=0.1` with default reasoning. Token totals sum `HTTP 200` turns only (excluding the aborted Turn-1 `HTTP 503` on `GPT-OSS-20B`). An earlier contested single-slot `GPT-OSS-20B` `0.0.30` run (`108f065`) encountered six `220 ms` `HTTP 429` busy-slot rejections (`4/12` overall, `4/6` on unblocked tasks) and is excluded from the clean table above.*
 
 ---
 
