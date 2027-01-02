@@ -544,6 +544,8 @@ def _verification_summary(report: dict[str, Any]) -> str:
     if diagnostics:
         diag = next((d for d in diagnostics if d["severity"] == "error"), diagnostics[0])
         location = f"{diag['file']}:{diag['line']} " if diag["line"] else ""
+        if not location and diag["code"] == "TEST_FAILED" and diag["file"] != "<test>":
+            location = f"{diag['file']} "
         lines.append(line(f"{location}{diag['code']} {diag['message']}"))
         if diag.get("hint"):
             lines.append(line(diag["hint"]))

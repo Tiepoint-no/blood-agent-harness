@@ -499,3 +499,16 @@ def test_summary_bounds_terminal_output(project, capsys):
     assert "check" in output and "bad" in output
     assert "\x1b" not in output
     assert len(output) < 500
+
+
+@pytest.mark.parametrize("name", ["probe.t1", "clock.reference 0 ticks"])
+def test_summary_names_failed_test_without_source_line(project, capsys, name):
+    with Path(project[-1]).open("a") as script:
+        script.write(
+            'case "$*" in *"--engine vm"*)\n'
+            f"echo '{name} (depth 0, Direct) vm' >&2\n"
+            "echo '  fail cases=1: assertion_failed: 1 != 2' >&2\n"
+            "exit 1 ;; esac\n"
+        )
+    assert main([*project, "--summary"]) == 1
+    assert f"{name} TEST_FAILED assertion_failed: 1 != 2" in capsys.readouterr().out
