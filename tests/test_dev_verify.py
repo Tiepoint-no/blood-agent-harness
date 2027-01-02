@@ -603,3 +603,52 @@ def test_snapshot_rejects_invalid_batch(response, tmp_path):
 
     with pytest.raises(ValueError):
         _write_git_blob(BytesIO(response), b"abc", tmp_path / "out")
+
+
+def test_branch_target_uses_unique_local_ancestor(project, tmp_path, capsys, monkeypatch):
+    import subprocess
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Test", "-c", "user.email=t@example.org",
+             "-c", "commit.gpgsign=false", *args], cwd=tmp_path, text=True,
+        ).strip()
+
+    git("init", "-q")
+    git("add", "demo")
+    git("commit", "-qm", "root")
+    root = git("rev-parse", "HEAD")
+    manifest = tmp_path / "demo/package.blood"
+    manifest.write_text(PACKAGE.replace("[]", "[.Fs]"))
+    git("commit", "-qam", "target changed caps")
+    target = git("rev-parse", "HEAD")
+    git("checkout", "-q", "--detach", root)
+    git("commit", "-qm", "topic", "--allow-empty")
+    head = git("rev-parse", "HEAD")
+    manifest.write_text("invalid working copy")
+    args = [*project[:5], *project[7:], "--git-target"]
+    assert main([*args, target]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert (report["head_commit"], report["target_commit"], report["base_commit"]) == (
+        head, target, root,
+    )
+    for key in ("BLOOD_TOOLCHAINS", "BLOOD_MIN_VM_TESTS", "BLOOD_MIN_NATIVE_TESTS"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("BLOOD_BIN", project[-1])
+    output = subprocess.check_output([
+        str(PACK.parents[1] / "scripts/verify-change.sh"), "--branch", str(manifest.parent),
+        target, str(PACK),
+    ])
+    assert json.loads(output)["target_commit"] == target
+    assert main([*args, target, "--git-head", root]) == 0
+    assert json.loads(capsys.readouterr().out)["head_commit"] == root
+    tree = git("rev-parse", "HEAD^{tree}")
+    left = git("commit-tree", tree, "-p", head, "-p", target, "-m", "left")
+    right = git("commit-tree", tree, "-p", target, "-p", head, "-m", "right")
+    orphan = git("commit-tree", tree, "-m", "orphan")
+    for options in ([left, "--git-head", right], [orphan], ["missing"], [target, "--staged"]):
+        assert main([*args, *options]) == 2
+        assert json.loads(capsys.readouterr().out)["failed_stage"] == "setup"
+    (tmp_path / ".git/shallow").write_text(root + "\n")
+    assert main([*args, target]) == 2
+    assert "shallow" in json.loads(capsys.readouterr().out)["error"]
