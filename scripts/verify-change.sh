@@ -1,10 +1,18 @@
 #!/bin/sh
 # Run from a trusted harness checkout against a package in a Git worktree.
 set -eu
+head=
 staged=no
 if [ "${1:-}" = --staged ]; then
     staged=yes
     shift
+elif [ "${1:-}" = --git-head ]; then
+    head=${2:-}
+    if [ -z "$head" ]; then
+        echo "--git-head requires a commit" >&2
+        exit 2
+    fi
+    shift 2
 fi
 native=no
 if [ "${1:-}" = --native ]; then
@@ -17,7 +25,7 @@ if [ "${1:-}" = --summary ]; then
     shift
 fi
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
-    echo "usage: $0 [--staged] [--native] [--summary] PACKAGE_DIR BASE_COMMIT [PACK_DIR]" >&2
+    echo "usage: $0 [--staged | --git-head REV] [--native] [--summary] PACKAGE_DIR BASE_COMMIT [PACK_DIR]" >&2
     exit 2
 fi
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -42,6 +50,8 @@ if [ -n "${BLOOD_MIN_VM_TESTS:-}" ]; then
 fi
 if [ "$staged" = yes ]; then
     set -- "$@" --staged
+elif [ -n "$head" ]; then
+    set -- "$@" --git-head "$head"
 fi
 if [ "$native" = yes ]; then
     set -- "$@" --native

@@ -512,3 +512,52 @@ def test_summary_names_failed_test_without_source_line(project, capsys, name):
         )
     assert main([*project, "--summary"]) == 1
     assert f"{name} TEST_FAILED assertion_failed: 1 != 2" in capsys.readouterr().out
+
+
+def test_committed_package_ignores_local_fixes(project, tmp_path, capsys, monkeypatch):
+    import subprocess
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Test", "-c", "user.email=t@example.org",
+             "-c", "commit.gpgsign=false", *args], cwd=tmp_path, text=True,
+        ).strip()
+
+    manifest = tmp_path / "demo/package.blood"
+    git("init", "-q")
+    git("add", "demo")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    manifest.write_text(PACKAGE.replace("[]", "[.Fs]"))
+    git("commit", "-qam", "changed caps")
+    head = git("rev-parse", "HEAD")
+    manifest.write_text(PACKAGE)
+    git("add", "demo")
+    args = [*project[:5], *project[7:], "--git-base", base]
+    assert main(args) == 0
+    capsys.readouterr()
+    assert main([*args, "--git-head", "HEAD"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["failed_stage"] == "capability_guard"
+    assert report["head_commit"] == head
+    assert report["base_commit"] == base
+    assert report["head_tree"] == git("rev-parse", "HEAD:demo")
+    assert "staged_tree" not in report
+    assert main([*args, "--git-head", base, "--summary"]) == 0
+    assert base[:12] in capsys.readouterr().out
+    assert main([*args, "--git-head", "absent"]) == 2
+    assert json.loads(capsys.readouterr().out)["failed_stage"] == "setup"
+    assert main([*project, "--git-head", "HEAD"]) == 2
+    assert "--git-base" in capsys.readouterr().out
+    for key in ("BLOOD_TOOLCHAINS", "BLOOD_MIN_VM_TESTS", "BLOOD_MIN_NATIVE_TESTS"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("BLOOD_BIN", project[-1])
+    helper = subprocess.run(
+        [str(PACK.parents[1] / "scripts/verify-change.sh"), "--git-head", head,
+         str(manifest.parent), base, str(PACK)],
+        capture_output=True, text=True,
+    )
+    assert helper.returncode == 1
+    assert json.loads(helper.stdout)["head_tree"] == git("rev-parse", "HEAD:demo")
+    assert manifest.read_text() == PACKAGE
+    assert git("rev-parse", "HEAD") == head

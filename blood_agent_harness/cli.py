@@ -120,8 +120,10 @@ def _cmd_pack_upgrade(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     return exit_code, report.to_dict()
 
 
-def _copy_staged_package(workspace: Path, dest: Path, timeout: float) -> str:
-    """Materialize one Git index tree as raw blobs, without checkout filters."""
+def _copy_git_package(
+    workspace: Path, dest: Path, timeout: float, head: str | None
+) -> str:
+    """Materialize a committed or indexed package tree as raw blobs, without checkout filters."""
     def read(*args: str) -> bytes:
         try:
             result = subprocess.run(
@@ -129,22 +131,25 @@ def _copy_staged_package(workspace: Path, dest: Path, timeout: float) -> str:
                 env=dict(offline_blood_env(), GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL=""),
             )
         except subprocess.TimeoutExpired as exc:
-            raise ValueError("timed out reading the staged package") from exc
+            raise ValueError("timed out reading the Git package") from exc
         if result.returncode:
-            raise ValueError(result.stderr.decode(errors="replace").strip() or "Git index error")
+            raise ValueError(result.stderr.decode(errors="replace").strip() or "Git package error")
         return result.stdout
 
-    # Git exports GIT_INDEX_FILE even for ordinary pre-commit hooks. Query
-    # the package worktree without that override before trusting the path.
-    index = os.environ.get("GIT_INDEX_FILE")
-    if index:
-        default = read("rev-parse", "--path-format=absolute", "--git-path", "index")
-        expected = Path(os.fsdecode(default.removesuffix(b"\n")))
-        if Path(index).resolve() != expected.resolve():
-            raise ValueError("--staged requires the worktree's default Git index")
+    if head is not None:
+        tree = read("rev-parse", "--verify", f"{head}:./").strip().decode("ascii")
+    else:
+        # Git exports GIT_INDEX_FILE even for ordinary pre-commit hooks. Query
+        # the package worktree without that override before trusting the path.
+        index = os.environ.get("GIT_INDEX_FILE")
+        if index:
+            default = read("rev-parse", "--path-format=absolute", "--git-path", "index")
+            expected = Path(os.fsdecode(default.removesuffix(b"\n")))
+            if Path(index).resolve() != expected.resolve():
+                raise ValueError("--staged requires the worktree's default Git index")
 
-    prefix = os.fsdecode(read("rev-parse", "--show-prefix").removesuffix(b"\n"))
-    tree = read("write-tree", f"--prefix={prefix}").strip().decode("ascii")
+        prefix = os.fsdecode(read("rev-parse", "--show-prefix").removesuffix(b"\n"))
+        tree = read("write-tree", f"--prefix={prefix}").strip().decode("ascii")
     dest.mkdir()
     for entry in read("ls-tree", "--full-tree", "-rz", tree).split(b"\0"):
         if not entry:
@@ -153,9 +158,9 @@ def _copy_staged_package(workspace: Path, dest: Path, timeout: float) -> str:
         mode, kind, oid = meta.split()
         relative = Path(os.fsdecode(name))
         if relative.is_absolute() or ".." in relative.parts or ".git" in relative.parts:
-            raise ValueError("invalid path in staged package")
+            raise ValueError("invalid path in Git package")
         if mode not in (b"100644", b"100755") or kind != b"blob":
-            raise ValueError(f"expected a regular file in staged package: {relative}")
+            raise ValueError(f"expected a regular file in Git package: {relative}")
         if ".blood-cache" in relative.parts:
             continue
         target = dest / relative
@@ -170,10 +175,11 @@ def _copy_staged_package(workspace: Path, dest: Path, timeout: float) -> str:
 def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     workspace = Path(args.workspace)
     if args.git_base is None:
-        if args.staged:
+        if args.staged or args.git_head is not None:
+            option = "--staged" if args.staged else "--git-head"
             return 2, {
                 "passed": False, "failed_stage": "setup", "stages": [],
-                "error": "--staged requires --git-base",
+                "error": f"{option} requires --git-base",
             }
         return _verify_package(args, workspace)
 
@@ -198,8 +204,13 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             base = root / "base.blood"
             base.write_text(manifest, encoding="utf-8")
             copy = root / "package"
-            if args.staged:
-                tree = _copy_staged_package(workspace, copy, args.timeout_s)
+            head = None
+            if args.git_head is not None:
+                head = git(
+                    "rev-parse", "--verify", "--end-of-options", args.git_head + "^{commit}"
+                ).strip()
+            if args.staged or head is not None:
+                tree = _copy_git_package(workspace, copy, args.timeout_s, head)
             else:
                 shutil.copytree(
                     workspace, copy, symlinks=True,
@@ -211,6 +222,8 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             code, result = _verify_package(options, copy)
             if args.staged:
                 result["staged_tree"] = tree
+            elif head is not None:
+                result.update(head_commit=head, head_tree=tree)
             return code, dict(result, base_commit=commit)
     except (OSError, ValueError) as exc:
         return 2, {"passed": False, "failed_stage": "setup", "stages": [], "error": str(exc)}
@@ -437,7 +450,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument(
         "--summary", action="store_true", help="Print a short terminal report instead of JSON"
     )
-    p_ver.add_argument(
+    source = p_ver.add_mutually_exclusive_group()
+    source.add_argument("--git-head", help="Verify this local commit against --git-base")
+    source.add_argument(
         "--staged", action="store_true", help="Verify indexed package files with --git-base"
     )
     baseline = p_ver.add_mutually_exclusive_group()
@@ -529,6 +544,8 @@ def _verification_summary(report: dict[str, Any]) -> str:
 
     tree = report.get("staged_tree")
     label = f"Blood staged {tree[:12]}" if tree else "Blood"
+    if report.get("head_commit"):
+        label = f"Blood commit {report['head_commit'][:12]}"
     if report["passed"]:
         counts = [
             f"{stage[key]['passed']} {engine}"
