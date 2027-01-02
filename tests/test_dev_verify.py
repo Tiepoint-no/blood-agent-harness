@@ -343,3 +343,70 @@ def test_native_minimum_requires_explicit_native_and_positive_count(project, cap
     assert json.loads(capsys.readouterr().out)["failed_stage"] == "setup"
     log = Path(project[-1] + ".log")
     assert not log.exists() or "--engine" not in log.read_text()
+
+
+def test_staged_requires_git_base(project, capsys):
+    assert main([*project, "--staged"]) == 2
+    assert "--git-base" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_staged_package_only(project, tmp_path, monkeypatch):
+    import os
+    import subprocess
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    package = tmp_path / "demo"
+    manifest = package / "package.blood"
+    git("init", "-q")
+    git("add", "demo")
+    git(
+        "-c", "user.name=Test", "-c", "user.email=t@example.org",
+        "commit", "--no-gpg-sign", "-qm", "base",
+    )
+    (tmp_path / "outside").write_text("outside")
+    (package / "sub dir").mkdir()
+    source = package / "sub dir/input"
+    git("config", "core.autocrlf", "false")
+    source.write_bytes(b"staged\r\n\x00")
+    git("add", "demo", "outside")
+    tree = git("write-tree", "--prefix=demo/")
+    source.write_text("unstaged")
+    (package / "extra").write_text("untracked")
+    with Path(project[-1]).open("a") as script:
+        script.write(
+            'if [ "$1" != --version ]; then\n'
+            '  test ! -e outside && test ! -e extra || exit 8\n'
+            """  printf 'staged\\r\\n\\000' | cmp - 'sub dir/input' || exit 9\n"""
+            'fi\n'
+        )
+    for key in ("BLOOD_TOOLCHAINS", "BLOOD_MIN_VM_TESTS", "BLOOD_MIN_NATIVE_TESTS"):
+        monkeypatch.delenv(key, raising=False)
+
+    def verify():
+        result = subprocess.run(
+            [str(PACK.parents[1] / "scripts/verify-change.sh"), "--staged", "--native",
+             str(package), "HEAD", str(PACK)],
+            env={**os.environ, "BLOOD_BIN": project[-1]}, capture_output=True, text=True,
+        )
+        return result.returncode, json.loads(result.stdout)
+
+    status, report = verify()
+    assert status == 0
+    assert report["staged_tree"] == tree
+    assert report["stages"][-1]["stage"] == "native_test"
+    assert source.read_text() == "unstaged"
+    assert git("write-tree", "--prefix=demo/") == tree
+    manifest.write_text(PACKAGE.replace("[]", "[.Fs]"))
+    git("add", "demo/package.blood")
+    manifest.write_text(PACKAGE)
+    status, report = verify()
+    assert status == 1 and report["failed_stage"] == "capability_guard"
+    (package / "link").symlink_to("package.blood")
+    git("add", "demo/link")
+    status, report = verify()
+    assert status == 2 and "regular" in report["error"]
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "other-index"))
+    status, report = verify()
+    assert status == 2 and "default Git index" in report["error"]
