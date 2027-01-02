@@ -561,3 +561,45 @@ def test_committed_package_ignores_local_fixes(project, tmp_path, capsys, monkey
     assert json.loads(helper.stdout)["head_tree"] == git("rev-parse", "HEAD:demo")
     assert manifest.read_text() == PACKAGE
     assert git("rev-parse", "HEAD") == head
+
+
+def test_snapshot_batches_raw_git_blobs(tmp_path, monkeypatch):
+    import subprocess
+
+    from blood_agent_harness.cli import _copy_git_package
+
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    files = {"empty": b"", "a\nb": b"\x00\n", "copy": b"\x00\n", "run": b"x" * 1048577}
+    for name, data in files.items():
+        (repo / name).write_bytes(data)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "update-index", "--chmod=+x", "run"], cwd=repo, check=True)
+    (repo / "copy").write_bytes(b"unstaged")
+    run = subprocess.run
+    calls = []
+
+    def record(args, **kwargs):
+        if args[:2] == ["git", "cat-file"]:
+            calls.append(args[2:])
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", record)
+    dest = tmp_path / "snapshot"
+    _copy_git_package(repo, dest, 10, None)
+    assert {p.name: p.read_bytes() for p in dest.iterdir()} == files
+    assert (dest / "run").stat().st_mode & 0o111
+    assert calls == [["--batch"]]
+
+
+@pytest.mark.parametrize("response", [
+    b"abc missing\n", b"def blob 0\n\n", b"abc tree 0\n\n",
+    b"abc blob -1\n", b"abc blob 5\na", b"abc blob 1\nax",
+])
+def test_snapshot_rejects_invalid_batch(response, tmp_path):
+    from io import BytesIO
+
+    from blood_agent_harness.cli import _write_git_blob
+
+    with pytest.raises(ValueError):
+        _write_git_blob(BytesIO(response), b"abc", tmp_path / "out")

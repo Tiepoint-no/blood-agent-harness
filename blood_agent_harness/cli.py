@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from .benchmark import load_tasks, summarize_attempts, verify_task_integrity
 from .capabilities import parse_package_blood, parse_package_blood_file
@@ -120,21 +120,41 @@ def _cmd_pack_upgrade(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     return exit_code, report.to_dict()
 
 
+def _write_git_blob(batch: BinaryIO, oid: bytes, target: Path) -> None:
+    header = batch.readline(128).removesuffix(b"\n").split(b" ")
+    if len(header) != 3 or header[:2] != [oid, b"blob"] or not header[2].isdigit():
+        raise ValueError(f"missing or invalid Git blob: {oid.decode('ascii')}")
+    remaining = int(header[2])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("xb") as stream:
+        while remaining:
+            chunk = batch.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise ValueError("truncated Git blob")
+            stream.write(chunk)
+            remaining -= len(chunk)
+    if batch.read(1) != b"\n":
+        raise ValueError("invalid Git blob terminator")
+
+
 def _copy_git_package(
     workspace: Path, dest: Path, timeout: float, head: str | None
 ) -> str:
     """Materialize a committed or indexed package tree as raw blobs, without checkout filters."""
-    def read(*args: str) -> bytes:
+    def read(
+        *args: str, requests: bytes | None = None, output: BinaryIO | None = None
+    ) -> bytes:
         try:
             result = subprocess.run(
-                ["git", *args], cwd=workspace, capture_output=True, timeout=timeout,
+                ["git", *args], cwd=workspace, input=requests, timeout=timeout,
+                stdout=output if output is not None else subprocess.PIPE, stderr=subprocess.PIPE,
                 env=dict(offline_blood_env(), GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL=""),
             )
         except subprocess.TimeoutExpired as exc:
             raise ValueError("timed out reading the Git package") from exc
         if result.returncode:
             raise ValueError(result.stderr.decode(errors="replace").strip() or "Git package error")
-        return result.stdout
+        return result.stdout or b""
 
     if head is not None:
         tree = read("rev-parse", "--verify", f"{head}:./").strip().decode("ascii")
@@ -151,6 +171,7 @@ def _copy_git_package(
         prefix = os.fsdecode(read("rev-parse", "--show-prefix").removesuffix(b"\n"))
         tree = read("write-tree", f"--prefix={prefix}").strip().decode("ascii")
     dest.mkdir()
+    files = []
     for entry in read("ls-tree", "--full-tree", "-rz", tree).split(b"\0"):
         if not entry:
             continue
@@ -163,12 +184,21 @@ def _copy_git_package(
             raise ValueError(f"expected a regular file in Git package: {relative}")
         if ".blood-cache" in relative.parts:
             continue
-        target = dest / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("xb") as stream:
-            stream.write(read("cat-file", "blob", oid.decode("ascii")))
-        if mode == b"100755":
-            target.chmod(0o755)
+        files.append((oid, dest / relative, mode))
+
+    # Spool to disk so the timeout covers the whole batch without buffering
+    # every file in memory or blocking on simultaneous pipe reads and writes.
+    if files:
+        with tempfile.TemporaryFile() as batch:
+            read("cat-file", "--batch", requests=b"".join(oid + b"\n" for oid, _, _ in files),
+                 output=batch)
+            batch.seek(0)
+            for oid, target, mode in files:
+                _write_git_blob(batch, oid, target)
+                if mode == b"100755":
+                    target.chmod(0o755)
+            if batch.read(1):
+                raise ValueError("unexpected data after Git package")
     return tree
 
 
