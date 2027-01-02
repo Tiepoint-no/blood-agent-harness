@@ -64,6 +64,21 @@ metadata and `.blood-cache`. Symlinks are preserved. A temporary copy is not
 a sandbox. Only run trusted code. The JSON field `base_commit` identifies the
 baseline, not the contents of your local edits.
 
+Before committing a partially staged change, check the index from your shell.
+
+```sh
+BLOOD_TOOLCHAINS=/path/to/versions scripts/verify-change.sh --staged /path/to/project/pkg HEAD
+```
+
+This adds `--staged` to `verify --git-base REV`. Put `--native` after
+`--staged` to include trusted native tests. The harness uses Git's
+`write-tree` to snapshot the package index. This can add local Git objects
+without changing staged content, branches or working files. The JSON
+`staged_tree` identifies that package subtree. Only regular files are
+supported. The harness copies raw blobs without checkout filters and omits
+`.blood-cache`. Untracked files and unstaged fixes cannot affect the copy.
+Resolve index conflicts first and unset any alternate `GIT_INDEX_FILE`.
+
 You can also run the script from your package directory. The default pack
 directory belongs to the harness checkout. Explicit paths are relative to
 the directory where you run the command.
