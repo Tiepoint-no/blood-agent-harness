@@ -209,3 +209,31 @@ BLOOD_MIN_VM_TESTS=8 BLOOD_MIN_NATIVE_TESTS=9 \
 
 A disposable working copy does not sandbox native code. Run this only on a
 trusted project with a trusted compiler.
+
+### Check outgoing branches before a push
+
+In a trusted checkout, a pre-push hook can run a project check for the
+actual commits Git will send. The following example assumes the harness is
+installed in your development environment and the target is local
+`refs/remotes/origin/main`. Run it from the project root.
+
+```sh
+python3 -m blood_agent_harness.pre_push --path pkg -- ./scripts/check-pair.sh
+```
+
+The check receives two arguments, the outgoing commit and its unique merge
+base with the target. For example, `check-pair.sh` could run the following.
+
+```sh
+#!/bin/sh
+exec /path/to/harness/scripts/verify-change.sh --git-head "$1" --summary pkg "$2"
+```
+
+Use repeated `--path` options for other project inputs and `--target REF`
+for a different local comparison ref. Refresh refs separately. The helper
+reads Git's pre-push records on stdin, skips non-branch destinations and
+deletions, and checks each distinct changed tip once. It stops on the first
+failure. Shallow history and missing objects block verification. It checks
+the net changes against the target, not every intermediate commit.
+If other hooks also read stdin, preserve and replay the records for each.
+No hook is installed and no native execution is enabled by default.
