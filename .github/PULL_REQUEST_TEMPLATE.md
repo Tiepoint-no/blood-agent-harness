@@ -12,4 +12,5 @@
 - [ ] `pytest -q` passes
 - [ ] If adding a pack: `blood-harness pack-build --probe-compiler --extract-stdlib --verify-snippets` passed and `pack-upgrade` diff is pasted below
 - [ ] If adding/editing tasks: `blood-harness check-tasks` passed (all baselines fail, all references pass)
+- [ ] For Blood package edits, record the base SHA, pack digest and `scripts/verify-change.sh` result or explain why it does not apply.
 - [ ] Verified no secrets, local paths, or private data were added
