@@ -1075,3 +1075,181 @@ def test_repair_loop_and_cli_run_eval_propagate_usage_and_flags(
     traj_row = json.loads(out_traj.read_text(encoding="utf-8").splitlines()[0])
     assert traj_row["prompt_tokens"] == 500 and traj_row["completion_tokens"] == 125
     assert traj_row["finish_reason"] == "stop"
+
+
+def test_transient_http_503_recovery_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import urllib.error
+
+    from blood_agent_harness import TransientTransportError
+    from blood_agent_harness.cli import main as cli_main
+    from blood_agent_harness.diagnostics import parse_diagnostics
+    from blood_agent_harness.runner import OpenAICompatibleClient
+
+    # 1. OpenAICompatibleClient maps HTTP 503 to TransientTransportError (a TimeoutError
+    #    subclass) and other HTTP errors (e.g. 502) to plain TimeoutError.
+    def _raise_http(code: int):
+        def _urlopen(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, code, f"HTTP {code}", hdrs=None, fp=None)
+
+        return _urlopen
+
+    http_client = OpenAICompatibleClient(
+        base_url="http://127.0.0.1:9999/v1", model_name="demo", max_tokens=4096
+    )
+    monkeypatch.setattr("urllib.request.urlopen", _raise_http(503))
+    with pytest.raises(TransientTransportError):
+        http_client.complete([{"role": "user", "content": "hi"}])
+
+    monkeypatch.setattr("urllib.request.urlopen", _raise_http(502))
+    with pytest.raises(TimeoutError) as exc_502:
+        http_client.complete([{"role": "user", "content": "hi"}])
+    assert not isinstance(exc_502.value, TransientTransportError)
+
+    # 2. RepairLoop rejects invalid max_transient_retries (negative or bool).
+    root = Path(__file__).resolve().parents[1]
+    pack = load_pack(root / "packs" / "blood-0.0.30")
+    task = [
+        t for t in load_tasks(root / "benchmarks" / "seed")
+        if t.task_id == "blood_a01_canonical_table"
+    ][0]
+    verifier = BloodVerificationRunner(pack, runner=lambda cmd, cwd, env, timeout_s: (0, "", ""))
+    good_reply = (
+        "```blood file=parser.blood\n"
+        "namespace task_a01_canonical_table\n"
+        "pub fn canonical_label(name: str) -> str { name }\n"
+        "```\n"
+    )
+
+    class _ScriptedTransientClient:
+        model_name = "demo-503"
+
+        def __init__(self, steps: list[object]) -> None:
+            self._steps = list(steps)
+            self.seen_messages: list[list[dict[str, str]]] = []
+            self.last_usage: dict[str, object] | None = None
+
+        def complete(self, messages: list[dict[str, str]]) -> str:
+            self.seen_messages.append([dict(m) for m in messages])
+            step = self._steps.pop(0)
+            if isinstance(step, Exception):
+                self.last_usage = None
+                raise step
+            self.last_usage = {
+                "prompt_tokens": 400,
+                "completion_tokens": 80,
+                "finish_reason": "stop",
+            }
+            assert isinstance(step, str)
+            return step
+
+    for bad in (-1, True, False):
+        with pytest.raises(ValueError, match="max_transient_retries"):
+            RepairLoop(
+                pack=pack,
+                verifier=verifier,
+                client=_ScriptedTransientClient([good_reply]),
+                max_transient_retries=bad,  # type: ignore[arg-type]
+            )
+
+    # 3. Default max_transient_retries=0 aborts on Turn 1 (backwards compatible).
+    c_default = _ScriptedTransientClient([TransientTransportError("http 503"), good_reply])
+    out_default = RepairLoop(pack=pack, verifier=verifier, client=c_default, max_turns=4).run_task(
+        task, tmp_path / "work_default"
+    )
+    assert out_default.passed is False
+    assert out_default.turns_used == 1
+    assert out_default.trajectories[0].diagnostics[0].code == "TRANSPORT_HTTP_503"
+
+    # 4. max_transient_retries=1 logs Turn 1 honestly and recovers on Turn 2.
+    c_recover = _ScriptedTransientClient([TransientTransportError("http 503"), good_reply])
+    out_recover = RepairLoop(
+        pack=pack, verifier=verifier, client=c_recover, max_turns=4, max_transient_retries=1
+    ).run_task(task, tmp_path / "work_recover")
+    assert out_recover.passed is True
+    assert out_recover.turns_used == 2
+    assert out_recover.attempts[0].failure_bucket == "timeout_or_transport"
+    assert out_recover.trajectories[0].diagnostics[0].code == "TRANSPORT_HTTP_503"
+    assert "HTTP 503" in c_recover.seen_messages[1][-1]["content"]
+
+    # 5. Repeated 503s stop cleanly once retry budget is exhausted (2 turns total for retries=1).
+    c_exhaust = _ScriptedTransientClient(
+        [TransientTransportError("503 #1"), TransientTransportError("503 #2"), good_reply]
+    )
+    out_exhaust = RepairLoop(
+        pack=pack, verifier=verifier, client=c_exhaust, max_turns=4, max_transient_retries=1
+    ).run_task(task, tmp_path / "work_exhaust")
+    assert out_exhaust.passed is False
+    assert out_exhaust.turns_used == 2
+    assert out_exhaust.final_attempt.failure_bucket == "timeout_or_transport"
+
+    # 6. Plain TimeoutError (e.g. 502/socket timeout) still aborts on Turn 1 even with retries=1.
+    c_plain = _ScriptedTransientClient([TimeoutError("socket timeout"), good_reply])
+    out_plain = RepairLoop(
+        pack=pack, verifier=verifier, client=c_plain, max_turns=4, max_transient_retries=1
+    ).run_task(task, tmp_path / "work_plain")
+    assert out_plain.passed is False
+    assert out_plain.turns_used == 1
+    assert out_plain.trajectories[0].diagnostics[0].code == "TRANSPORT_TIMEOUT"
+
+    # 6b. max_turns=1 never retries past max_turns even when max_transient_retries=1.
+    c_one = _ScriptedTransientClient([TransientTransportError("http 503"), good_reply])
+    out_one = RepairLoop(
+        pack=pack, verifier=verifier, client=c_one, max_turns=1, max_transient_retries=1
+    ).run_task(task, tmp_path / "work_one_turn")
+    assert out_one.passed is False
+    assert out_one.turns_used == 1
+    assert len(c_one.seen_messages) == 1
+
+    # 7. CLI --max-transient-retries wires through and records in summary JSON.
+    tasks_dir = tmp_path / "tasks_503"
+    tasks_dir.mkdir()
+    (tasks_dir / f"{task.task_id}.json").write_text(json.dumps(task.to_dict()), encoding="utf-8")
+    out_sum = tmp_path / "summary_503.json"
+    cli_client = _ScriptedTransientClient([TransientTransportError("http 503"), good_reply])
+    monkeypatch.setattr("blood_agent_harness.cli.OpenAICompatibleClient", lambda **kw: cli_client)
+    monkeypatch.setattr(
+        "blood_agent_harness.cli.BloodVerificationRunner",
+        lambda p, **kw: BloodVerificationRunner(
+            p, runner=lambda cmd, cwd, env, timeout_s: (0, "", ""), **kw
+        ),
+    )
+    rc = cli_main(
+        [
+            "run-eval",
+            "--pack",
+            str(root / "packs" / "blood-0.0.30"),
+            "--tasks-dir",
+            str(tasks_dir),
+            "--base-url",
+            "http://127.0.0.1:9999/v1",
+            "--model",
+            "demo",
+            "--max-transient-retries",
+            "1",
+            "--out",
+            str(out_sum),
+        ]
+    )
+    assert rc == 0
+    doc = json.loads(out_sum.read_text(encoding="utf-8"))
+    assert doc["max_transient_retries"] == 1
+    assert doc["summary"]["pass_at_k"] == 1
+    assert doc["summary"]["pass_at_1"] == 0
+
+    # 8. 0.0.29 / 0.0.30 diagnostic hints fire cleanly without false-positiving on `implicitly`.
+    d_view = parse_diagnostics(
+        "", "src.blood:4:1: error: view_escapes from lent local", workspace=tmp_path
+    )
+    assert any("0.0.30+" in d.hint for d in d_view)
+    d_impl = parse_diagnostics(
+        "", "src.blood:8:1: error: syntax_error: pub impl not allowed", workspace=tmp_path
+    )
+    assert any("0.0.29+" in d.hint for d in d_impl)
+    d_fp = parse_diagnostics(
+        "",
+        "src.blood:9:1: error: privacy_violation: field secret implicitly captured",
+        workspace=tmp_path,
+    )
+    assert not any("0.0.29+" in d.hint for d in d_fp)

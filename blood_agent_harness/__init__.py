@@ -54,6 +54,7 @@ from .runner import (
     OpenAICompatibleClient,
     RepairLoop,
     RepairOutcome,
+    TransientTransportError,
 )
 from .verifiers import (
     MultiLanguageVerificationRunner,
@@ -88,6 +89,7 @@ __all__ = [
     "TaskIntegrityResult",
     "ToolchainPack",
     "TrajectoryRecord",
+    "TransientTransportError",
     "VerificationReport",
     "VerificationStageResult",
     "__version__",
