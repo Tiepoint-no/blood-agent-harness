@@ -121,6 +121,43 @@ def _cmd_pack_upgrade(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 
 def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     workspace = Path(args.workspace)
+    if args.git_base is None:
+        return _verify_package(args, workspace)
+
+    def git(*command: str) -> str:
+        # Never borrow a caller's Git index or fetch missing partial-clone objects.
+        env = dict(offline_blood_env(), GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+        rc, output, error = default_command_runner(
+            ["git", *command], workspace, env, args.timeout_s
+        )
+        if rc:
+            raise ValueError(error.strip() or "could not read local Git baseline")
+        return output
+
+    try:
+        commit = git("rev-parse", "--verify", "--end-of-options", args.git_base + "^{commit}")
+        commit = commit.strip()
+        manifest = git("cat-file", "blob", f"{commit}:./package.blood")
+        with tempfile.TemporaryDirectory(prefix="blood-verify-") as directory:
+            root = Path(directory)
+            if root.resolve().is_relative_to(workspace.resolve()):
+                raise ValueError("temporary directory must be outside the package")
+            base = root / "base.blood"
+            base.write_text(manifest, encoding="utf-8")
+            copy = shutil.copytree(
+                workspace, root / "package", symlinks=True,
+                ignore=shutil.ignore_patterns(".git", ".blood-cache"),
+            )
+            options = argparse.Namespace(**vars(args))
+            options.baseline_package = str(base)
+            options.strict_toolchain = True
+            code, result = _verify_package(options, copy)
+            return code, dict(result, base_commit=commit)
+    except (OSError, ValueError) as exc:
+        return 2, {"passed": False, "failed_stage": "setup", "stages": [], "error": str(exc)}
+
+
+def _verify_package(args: argparse.Namespace, workspace: Path) -> tuple[int, dict[str, Any]]:
     pkg_path = workspace / "package.blood"
     identity: dict[str, str] = {}
     automatic = args.packs_dir is not None or args.toolchains_dir is not None
@@ -139,7 +176,9 @@ def _cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         pin = parse_package_blood_file(pkg_path).toolchain if strict else ""
         if automatic:
             if args.baseline_package is None or baseline_pkg is None:
-                raise ValueError("automatic selection requires --baseline-package")
+                raise ValueError(
+                    "automatic selection requires --baseline-package or --git-base"
+                )
             base_pin = parse_package_blood(baseline_pkg).toolchain
             identity.update(package=pin, baseline=base_pin)
             if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", base_pin):
@@ -332,7 +371,11 @@ def build_parser() -> argparse.ArgumentParser:
     packs.add_argument("--pack")
     packs.add_argument("--packs-dir", help="Select blood-VERSION from the baseline pin")
     p_ver.add_argument("--workspace", required=True)
-    p_ver.add_argument(
+    baseline = p_ver.add_mutually_exclusive_group()
+    baseline.add_argument(
+        "--git-base", help="Verify a disposable working copy against this local Git revision"
+    )
+    baseline.add_argument(
         "--baseline-package", help="Compare caps and pin with a separate package.blood"
     )
     p_ver.add_argument(

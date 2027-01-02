@@ -104,7 +104,14 @@ def test_git_change_workflow(project, tmp_path, monkeypatch):
             text=True,
         )
 
-    assert verify("HEAD").returncode == 0
+    # The compiler can write disposable files but must not dirty the source tree.
+    compiler = Path(project[-1])
+    compiler.write_text(compiler.read_text().replace("#!/bin/sh", "#!/bin/sh\ntouch stage.tmp"))
+    result = verify("HEAD")
+    assert result.returncode == 0
+    expected = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True)
+    assert json.loads(result.stdout)["base_commit"] == expected.strip()
+    assert not (tmp_path / "demo/stage.tmp").exists()
     # Keep a reachable local promisor so accidental lazy fetching would succeed.
     git("config", "uploadpack.allowFilter", "true")
     clone = tmp_path / "partial"
@@ -118,7 +125,10 @@ def test_git_change_workflow(project, tmp_path, monkeypatch):
         capture_output=True,
     )
     assert missing.returncode == 2
-    assert verify("missing-ref").returncode == 2
+    invalid = verify("missing-ref")
+    assert invalid.returncode == 2
+    assert json.loads(invalid.stdout)["failed_stage"] == "setup"
+    assert not (tmp_path / "demo/stage.tmp").exists()
     tools = tmp_path / "versions" / "v0.0.30"
     tools.mkdir(parents=True)
     (tools / "blood").symlink_to(project[-1])
@@ -190,3 +200,36 @@ def test_no_implicit_working_baseline(auto, capsys):
     del auto[3:5]
     assert main(auto) == 2
     assert "--baseline-package" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_helper_runs_from_project_root_with_relative_workspace(project, tmp_path):
+    import os
+    import subprocess
+
+    workspace = tmp_path / "demo"
+    script = PACK.parents[1] / "scripts/verify-change.sh"
+    env = dict(os.environ, BLOOD_BIN=project[-1])
+    env.pop("BLOOD_TOOLCHAINS", None)
+    subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
+    subprocess.run(["git", "add", "package.blood"], cwd=workspace, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "base",
+        ],
+        cwd=workspace,
+        check=True,
+    )
+    result = subprocess.run(
+        [str(script), ".", "HEAD"], cwd=workspace, env=env, text=True, capture_output=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["passed"]
