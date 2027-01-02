@@ -69,7 +69,9 @@ files, resolve the candidate and base in the project checkout first.
 
 ```sh
 head=$(git rev-parse --verify HEAD) || exit 2
-base=$(git merge-base origin/main "$head") || exit 2
+[ "$(git rev-parse --is-shallow-repository)" = false ] || exit 2
+base=$(git merge-base --all origin/main "$head") || exit 2
+[ "$(printf '%s\n' "$base" | wc -l)" -eq 1 ] || exit 2
 BLOOD_TOOLCHAINS=/path/to/versions /path/to/harness/scripts/verify-change.sh \
   --git-head "$head" pkg "$base"
 ```
@@ -79,7 +81,9 @@ The harness reads the candidate package directly from local Git objects.
 The JSON report records `head_commit`, the package subtree `head_tree` and
 `base_commit`. Choose either `--staged` or `--git-head`. Both modes require
 a local package directory and regular files. Neither checks out a revision.
-Refresh the base ref separately when needed.
+Refresh the base ref separately when needed. Use full history and a single
+merge base for this recipe. A shallow clone can return an older ancestor
+even when the merge-base command succeeds.
 
 Before committing a partially staged change, check the index from your shell.
 
