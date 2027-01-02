@@ -11,7 +11,23 @@ Blood is moving fast through pre-alpha (`0.0.25` → `0.0.26` → `0.0.27` → `
 
 ---
 
-## Measured Results (Pinned Blood `0.0.26`, Frozen Model Weights)
+## Measured Results (Blood `0.0.30`, Frozen Model Weights, `2 Jan 2027`)
+
+With zero weight changes, swapping to `packs/blood-0.0.30/` (`pack_sha256` prefix `083a4dc9d7ee`, `7,871` compiler-extracted stdlib symbols, `BLOOD_TOOLCHAIN=local`, exact per-turn token telemetry) and verifying live against `blood 0.0.30`:
+
+| Model & Hardware | Benchmark | Harness Rev & Retry Setting | `pass@1` | `pass@4` | Mean Turns (Passed Only) | Notes (`0` fine-tuning) |
+|---|---|---|---:|---:|---:|---|
+| **Mistral 5 Flash** (4× RTX PRO 6000 Blackwell, `8K`/`4K`) | `suite_v1` (30 Blood) | `65172df` (`retries=1`) | **`28/30` (93.3%)** | **`30/30` (100.0%)** | `1.133` | `4m 42s`, `39,246` prompt / `18,772` completion tok (`0` 503s) |
+| **Mistral 5 Flash** (4× RTX PRO 6000 Blackwell, `8K`/`4K`) | `hard_v1` (12 Blood) | `108f065` (pre-PR #21, `0`) | **`11/12` (91.7%)** | **`12/12` (100.0%)** | `1.083` | `3m 51s`, `15,160` prompt / `16,360` completion tok (`0` 503s) |
+| **Mistral 5 Nano** (1× RTX PRO 6000 Blackwell, `8K`/`4K`) | `suite_v1` (30 Blood) | `65172df` (`retries=1`) | `26/30` (86.7%) | **`29/30` (96.7%)** | `1.172` | `8m 56s`, `0` compiler/logic failures (1 task hit 4K cap × 4) |
+| **Mistral 5 Nano** (1× RTX PRO 6000 Blackwell, `8K`/`4K`) | `hard_v1` (12 Blood) | `108f065` (pre-PR #21, `0`) | `8/12` (66.7%) | **`12/12` (100.0%)** | `1.333` | `6m 19s`, 2 Turn-1 `finish_reason=length` hits passed on T2 (`0` 503s) |
+| **GPT-OSS-20B** (70 W Intel Arc Pro B50, `16K`/`6,144`) | `hard_v1` (12 Blood) | `65172df` (`retries=1`) | `0/12` (0.0%) | **`10/12` (83.3%)** | `2.800` | `21m 54s`, 1 observed T1 `HTTP 503` retried (`n=1`) → T4 pass; `36` total turns |
+
+*Methodology notes (`0.0.30`): `Mean Turns` averages only over passing tasks. The two Blackwell `hard_v1` rows executed on `108f065` before PR #21 existed (fail-fast `0` retries; zero `HTTP 503`s occurred on Blackwell). Blackwell routes enforced server-side `temperature=0` and `reasoning_effort=low`; `GPT-OSS-20B` ran at `temperature=0.1` with default reasoning. Token totals sum `HTTP 200` turns only (excluding the aborted Turn-1 `HTTP 503` on `GPT-OSS-20B`). An earlier contested single-slot `GPT-OSS-20B` `0.0.30` run (`108f065`) encountered six `220 ms` `HTTP 429` busy-slot rejections (`4/12` overall, `4/6` on unblocked tasks) and is excluded from the clean table above.*
+
+---
+
+## Earlier Baseline (Pinned Blood `0.0.26`, Frozen Model Weights)
 
 All runs below used frozen model weights (zero fine-tuning), sealed repair feedback (hidden test assertion values stripped from repair turns; protected test files SHA-256 locked), and live `blood 0.0.26`, `cargo`, and `pytest` verification on 30–31 December 2026:
 
@@ -37,13 +53,13 @@ All runs below used frozen model weights (zero fine-tuning), sealed repair feedb
 
 ---
 
-## How This Fits the Blood Ecosystem (as of 30 Dec 2026)
+## How This Fits the Blood Ecosystem (as of 2 Jan 2027)
 
 Blood has a rapidly growing community toolchain. `blood-agent-harness` credits and composes existing tools rather than reinventing them:
 
 | Ecosystem Project | What It Solves Well | How `blood-agent-harness` Relates to It |
 |---|---|---|
-| [`anomalyco/blood`](https://github.com/anomalyco/blood) | Self-hosting compiler (`v0.0.28`), offline `blood guide` / `blood map --sig` / `blood show --sig --docs`, `--json`, `--read-only-store`, `blood rewrite`, and canonical `skills/blood/` docs. | Upstream source of truth. `blood-harness pack-build --probe-compiler --extract-stdlib` introspects the installed compiler directly and compresses docs into token-budgeted tiers (`Micro` / `Compact` / `Full`). |
+| [`anomalyco/blood`](https://github.com/anomalyco/blood) | Self-hosting compiler (`v0.0.30`), offline `blood guide` / `blood map --sig` / `blood show --sig --docs`, `--json`, `--read-only-store`, `blood rewrite`, and canonical `skills/blood/` docs. | Upstream source of truth. `blood-harness pack-build --probe-compiler --extract-stdlib` introspects the installed compiler directly and compresses docs into token-budgeted tiers (`Micro` / `Compact` / `Full`). |
 | [`lestercrafton/blood-preflight`](https://github.com/lestercrafton/blood-preflight) | Sub-millisecond pure-Blood static habit checker, multi-file `caps:` audit, SARIF output, and telemetry-stripping diagnostic normalizer. | Supported as an optional Stage 0 `--preflight-bin` hook; we also strip compiler telemetry (`work`/`causes`/`answers`/`head`/`roots`) and deduplicate lint findings natively. |
 | [`AndreaGriffiths11/blood-mcp`](https://github.com/AndreaGriffiths11/blood-mcp) | Pure-Blood stdio MCP server for live compiler diagnostics, `blood show`, `blood guide`, and `AGENTS.md` checks. | We adopt its process-group timeout kill (`start_new_session` + `killpg`), `-` flag-injection refusal, and weekly upstream canary workflow pattern. |
 | [`YAN-XBT/bloodmes`](https://github.com/YAN-XBT/bloodmes) | 14-tool Hermes Agent plugin with smart retry caps and VM-vs-native engine guidance. | We adopt its infrastructure-vs-model failure separation (missing `blood`/`clang`/toolchain/timeout never counted as logic failures) and VM-vs-native engine-mismatch hints. |
@@ -84,25 +100,27 @@ blood-harness pack-upgrade --from-pack packs/blood-0.0.28 --to-pack packs/blood-
 ```bash
 # Verify baseline-fails / reference-passes integrity across all 42 suite_v1 tasks
 blood-harness check-tasks \
-  --pack packs/blood-0.0.26 \
+  --pack packs/blood-0.0.30 \
   --tasks-dir benchmarks/suite_v1 \
   --language all
 
 # Verify the 12 harder algorithmic Blood tasks
 blood-harness check-tasks \
-  --pack packs/blood-0.0.26 \
+  --pack packs/blood-0.0.30 \
   --tasks-dir benchmarks/hard_v1 \
   --language blood
 
 # Evaluate any OpenAI-compatible local or cloud model (`--tier raw|micro|compact|full`)
 blood-harness run-eval \
-  --pack packs/blood-0.0.26 \
+  --pack packs/blood-0.0.30 \
   --tasks-dir benchmarks/hard_v1 \
   --language blood \
   --base-url http://127.0.0.1:8000/v1 \
   --model my-model \
   --tier compact \
   --max-turns 4 \
+  --max-tokens 4096 \
+  --max-transient-retries 1 \
   --out results/hard_v1.summary.json \
   --trajectories-out results/hard_v1.trajectories.jsonl
 ```

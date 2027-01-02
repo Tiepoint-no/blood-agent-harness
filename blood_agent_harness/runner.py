@@ -52,6 +52,10 @@ class EmptyOutputLimitError(ValueError):
     """Raised when a model exhausts its output token cap before emitting content."""
 
 
+class TransientTransportError(TimeoutError):
+    """Raised on retryable HTTP 503 service-unavailable gateway responses."""
+
+
 def _workspace_editable_fingerprint(workspace: Path, editable_files: Sequence[str]) -> str:
     """Deterministic SHA-256 fingerprint of all editable files currently on disk."""
     root = workspace.resolve()
@@ -137,6 +141,18 @@ class OpenAICompatibleClient:
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
                 raw_bytes = resp.read()
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            detail = str(exc)
+            try:
+                exc.close()
+            except Exception:
+                pass
+            if code == 503:
+                raise TransientTransportError(
+                    f"model endpoint returned HTTP 503: {detail}"
+                ) from exc
+            raise TimeoutError(f"model endpoint request failed: {detail}") from exc
         except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
             raise TimeoutError(f"model endpoint request failed: {exc}") from exc
         try:
@@ -677,12 +693,19 @@ class RepairLoop:
         client: ModelClient,
         skill_tier: str = "compact",
         max_turns: int = 4,
+        max_transient_retries: int = 0,
     ) -> None:
+        if type(max_transient_retries) is not int or max_transient_retries < 0:
+            raise ValueError(
+                "max_transient_retries must be a non-negative integer, "
+                f"got {max_transient_retries!r}"
+            )
         self.pack = pack
         self.verifier = verifier
         self.client = client
         self.skill_tier = skill_tier
         self.max_turns = max(1, max_turns)
+        self.max_transient_retries = max_transient_retries
 
     def _build_system_prompt(self, language: str = "blood") -> str:
         lang = language.strip().lower()
@@ -822,6 +845,7 @@ class RepairLoop:
         attempts: list[AttemptResult] = []
         trajectories: list[TrajectoryRecord] = []
         seen_candidates: dict[str, int] = {}
+        transient_retries_used = 0
 
         for turn in range(1, self.max_turns + 1):
             t0 = time.perf_counter()
@@ -847,9 +871,14 @@ class RepairLoop:
                 continue
             except (TimeoutError, ValueError) as exc:
                 latency_ms = (time.perf_counter() - t0) * 1000.0
+                is_transient = isinstance(exc, TransientTransportError)
                 is_transport = isinstance(exc, TimeoutError)
                 bucket = "timeout_or_transport" if is_transport else "format_or_protocol"
-                code = "TRANSPORT_TIMEOUT" if is_transport else "PROTOCOL_MALFORMED_RESPONSE"
+                code = (
+                    "TRANSPORT_HTTP_503"
+                    if is_transient
+                    else ("TRANSPORT_TIMEOUT" if is_transport else "PROTOCOL_MALFORMED_RESPONSE")
+                )
                 prompt_tok, comp_tok, finish_r = (
                     _client_turn_usage(self.client)
                     if (not is_transport and isinstance(self.client, OpenAICompatibleClient))
@@ -896,6 +925,25 @@ class RepairLoop:
                         finish_reason=finish_r,
                     )
                 )
+                if (
+                    is_transient
+                    and transient_retries_used < self.max_transient_retries
+                    and turn < self.max_turns
+                ):
+                    transient_retries_used += 1
+                    messages.append({"role": "assistant", "content": "(no output emitted)"})
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "The previous model call returned HTTP 503 (the gateway may have "
+                                "rejected an empty reply at the output token limit). Keep "
+                                "reasoning brief and return only the complete updated editable "
+                                f"files using ```{lang} file=<path> blocks."
+                            ),
+                        }
+                    )
+                    continue
                 break
 
             prompt_tok, comp_tok, finish_r = _client_turn_usage(self.client)

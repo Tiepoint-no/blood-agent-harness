@@ -400,6 +400,7 @@ def _cmd_run_eval(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         client=client,
         skill_tier=args.tier,
         max_turns=args.max_turns,
+        max_transient_retries=args.max_transient_retries,
     )
     all_attempts = []
     trajectories_lines: list[str] = []
@@ -426,6 +427,7 @@ def _cmd_run_eval(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         "tier": args.tier,
         "max_turns": args.max_turns,
         "max_tokens": args.max_tokens,
+        "max_transient_retries": args.max_transient_retries,
         "temperature": args.temperature,
         "total_prompt_tokens": total_prompt_tokens,
         "total_completion_tokens": total_completion_tokens,
@@ -542,6 +544,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--tier", default="compact", choices=("raw", "micro", "compact", "full"))
     p_eval.add_argument("--max-turns", type=int, default=4)
     p_eval.add_argument("--max-tokens", type=int, default=4096)
+    p_eval.add_argument(
+        "--max-transient-retries",
+        type=int,
+        default=0,
+        help="Max retryable HTTP 503 turns per task before aborting (default: 0).",
+    )
     p_eval.add_argument("--temperature", type=float, default=0.1)
     p_eval.add_argument("--blood-bin", default="blood")
     p_eval.add_argument("--cargo-bin", default="cargo")

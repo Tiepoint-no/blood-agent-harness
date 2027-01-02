@@ -5,7 +5,7 @@ labels: enhancement
 ---
 
 ## Upstream Blood Release
-- Release tag (e.g. `v0.0.28`):
+- Release tag (e.g. `v0.0.30`):
 - Link to release notes / `UPGRADE.md`:
 
 ## Key Breaking Changes & Pitfalls

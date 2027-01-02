@@ -113,6 +113,23 @@ DEFAULT_DIAGNOSTICS_MAP: tuple[dict[str, str], ...] = (
             "(`s.len()`, `s.contains(sub)`, `s.split(sep)`, `s.trim()`) or `std.text.*`."
         ),
     },
+    {
+        "pattern": r"view_escapes|lent local|inline slot borrow",
+        "code": "BLOOD_V030_VIEW_ESCAPES",
+        "hint": (
+            "In Blood 0.0.30+, do not rebind a lent local while an inline slot borrow "
+            "is live, and do not return or store a `view buf<T>` derived from a lent local; "
+            "copy or materialize owned data instead."
+        ),
+    },
+    {
+        "pattern": r"\b(?:pub|priv)\s+impl\b|privacy_violation.*\b(?:priv|pub)\s+impl\b",
+        "code": "BLOOD_V029_IMPL_VISIBILITY",
+        "hint": (
+            "In Blood 0.0.29+, omit `pub` on `impl` blocks and methods (`pub impl` is a "
+            "syntax error), and omit `priv` on an `impl` with an all-public head."
+        ),
+    },
 )
 
 _TELEMETRY_KEYS: frozenset[str] = frozenset({"work", "causes", "answers", "head", "roots"})
